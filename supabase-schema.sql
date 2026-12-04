@@ -29,7 +29,7 @@ alter table public.shelters enable row level security;
 alter table public.claims enable row level security;
 
 drop policy if exists "Anyone can view available donations" on public.donations;
-create policy "Anyone can view available donations" on public.donations for select using (status = 'Available' or auth.uid() = user_id or exists(select 1 from public.claims c where c.donation_id=id and c.user_id=auth.uid()));
+create policy "Anyone can view available donations" on public.donations for select using (status = 'Available' or auth.uid() = user_id);
 drop policy if exists "Signed-in users create donations" on public.donations;
 create policy "Signed-in users create donations" on public.donations for insert to authenticated with check (auth.uid() = user_id);
 drop policy if exists "Owners update donations" on public.donations;
@@ -47,3 +47,17 @@ create policy "Signed-in users request claims" on public.claims for insert to au
 
 create index if not exists donations_status_created_idx on public.donations(status,created_at desc);
 create index if not exists claims_donation_idx on public.claims(donation_id);
+
+
+-- PostgreSQL table privileges are separate from RLS policies.
+-- These grants let the Supabase API roles reach the tables; RLS still
+-- determines which rows each role can read or change.
+grant usage on schema public to anon, authenticated;
+
+grant select on public.donations to anon, authenticated;
+grant insert, update on public.donations to authenticated;
+
+grant select on public.shelters to anon, authenticated;
+grant insert, update on public.shelters to authenticated;
+
+grant select, insert on public.claims to authenticated;
