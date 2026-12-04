@@ -513,7 +513,7 @@ onclick="switchTab('explore')">
  async function loadAll(){if(!db){renderListings();renderSheltersDirectory();return;}
   const [{data:food,error:foodError},{data:homes,error:homeError}]=await Promise.all([db.from("donations").select("*").order("created_at",{ascending:false}),db.from("shelters").select("*").order("created_at",{ascending:false})]);
   if(foodError||homeError){showToast((foodError||homeError).message,true);return;}
-  listings=food||[];shelters=homes||[];renderListings();renderSheltersDirectory();await loadImpact();
+  listings=food||[];shelters=homes||[];if(!listings.length){listings=[{id:"demo-food-001",created_at:new Date().toISOString(),host_name:"Mysuru Grand Wedding Demo",contact_name:"SharePlate Demo",contact_phone:"+91 90000 00000",food_type:"Veg",plates_left:50,pickup_time:"Today, 7:00 PM - 9:00 PM",location:"Vijayanagar, Mysuru",food_items:"Veg Biryani, Paneer Curry, Dal, Roti & Gulab Jamun",image_url:"https://images.unsplash.com/photo-1555244162-803834f70033?auto=format&fit=crop&w=600&q=80",status:"Demo"}];}renderListings();renderSheltersDirectory();await loadImpact();
  }
  function renderListings(data=listings){
   const container=byId("listings-container");byId("listing-count").innerText=data.length+" Listings";
