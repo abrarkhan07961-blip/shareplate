@@ -78,6 +78,8 @@
  background: #94a3b8;
  }
  </style>
+ <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+ <script src="./supabase-config.js"></script>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen flex flex-col">
  <header class="sticky top-0 z-50 bg-white/90 backdrop-blur-md border-b border-slate-200 shadow-sm transition-all duration-300">
@@ -111,6 +113,7 @@ onclick="switchTab('explore')">
  <button onclick="switchTab('donate')" class="bg-brand-600 hover:bg-brand-700 text-white font-medium px-5 py-2.5 rounded-xl shadow-lg shadow-brand-600/20 hover:shadow-brand-600/30 transition transform hover:-translate-y-0.5 active:translate-y-0 text-sm flex items-center animate-glow">
  <i class="fa-solid fa-plus-circle mr-2"></i>Post Surplus Food
  </button>
+ <button id="auth-button" onclick="openAuthModal()" class="px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700">Sign in</button>
  <button onclick="toggleMobileMenu()" class="md:hidden p-2.5 rounded-xl text-slate-600 hover:bg-slate-100 transition">
  <i class="fa-solid fa-bars text-lg"></i>
  </button>
@@ -390,6 +393,19 @@ onclick="switchTab('explore')">
  </div>
  </section>
  </main>
+
+ <div id="auth-modal" class="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-sm hidden items-center justify-center p-4">
+  <div class="bg-white rounded-3xl max-w-md w-full p-7 shadow-2xl relative">
+   <button onclick="closeAuthModal()" class="absolute top-4 right-4 text-slate-400 p-2"><i class="fa-solid fa-xmark"></i></button>
+   <div class="text-center mb-6"><h3 class="text-2xl font-extrabold text-slate-900">Welcome to SharePlate</h3><p class="text-sm text-slate-500 mt-1">Sign in or create an account to continue.</p></div>
+   <form id="auth-form" onsubmit="handleAuth(event)" class="space-y-4">
+    <label class="block text-sm font-semibold">Email<input id="auth-email" type="email" required autocomplete="email" class="mt-1 w-full px-4 py-3 rounded-xl border border-slate-200"></label>
+    <label class="block text-sm font-semibold">Password<input id="auth-password" type="password" required minlength="6" autocomplete="current-password" class="mt-1 w-full px-4 py-3 rounded-xl border border-slate-200"></label>
+    <div class="grid grid-cols-2 gap-3"><button class="bg-brand-600 text-white rounded-xl py-3 font-semibold" type="submit" data-auth-mode="signin">Sign in</button><button class="border border-brand-600 text-brand-700 rounded-xl py-3 font-semibold" type="button" onclick="handleSignUp()">Create account</button></div>
+   </form>
+   <p id="auth-help" class="text-xs text-slate-500 mt-4 text-center">Use your email address. Email confirmation may be required.</p>
+  </div>
+ </div>
  <div id="claim-modal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden items-center justify-center p-4 transition-all duration-300">
  <div class="bg-white rounded-3xl max-w-md w-full p-6 md:p-8 shadow-2xl animate-fade-in relative">
  <button onclick="closeClaimModal()" class="absolute top-5 right-5 text-slate-400 hover:text-slate-600 p-2 transition">
@@ -452,295 +468,85 @@ onclick="switchTab('explore')">
  </div>
  </div>
  </footer>
+
  <script>
- let listings = [
- {
- id: 1,
- hostName: "Grand Imperial Wedding Reception",
- contactName: "Vikram Malhotra",
- phone: "+91 98234 11223",
- foodType: "Both",
- plates: 120,
- pickupTime: "Today, 10:30 PM - 12:00 AM",
- location: "Grand Imperial Lawn, MG Road, City Center",
- foodItems: "Shahi Paneer, Dal Makhani, Veg Biryani, Butter Naan, and Mixed Sweets (Hygienically packed)",
- imageUrl: "https://images.unsplash.com/photo-1555244162-803834f70033?auto=format&fit=crop&w=600&q=80",
- status: "Available",
- timestamp: "25 mins ago"
- },
- {
- id: 2,
- hostName: "Corporate Annual Gala Dinner",
- contactName: "Neha Sen",
- phone: "+91 97112 33445",
- foodType: "Veg",
- plates: 85,
- pickupTime: "Today, 11:00 PM - 1:00 AM",
- location: "Hotel Emerald Heights, Sector 18",
- foodItems: "Veg Fried Rice, Manchurian, Dal Tadka, Jeera Rice, Phulkka & Rasgulla",
- imageUrl: "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=600&q=80",
- status: "Available",
- timestamp: "1 hour ago"
- },
- {
- id: 3,
- hostName: "Birthday Celebration Party",
- contactName: "Amitabh Roy",
- phone: "+91 98991 55667",
- foodType: "Non-Veg",
- plates: 50,
- pickupTime: "Today, 9:30 PM - 11:00 PM",
- location: "Community Hall, Block C, Green Park",
- foodItems: "Chicken Biryani, Chicken Curry, Paneer Butter Masala, Rumali Roti",
- imageUrl: "https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?auto=format&fit=crop&w=600&q=80",
- status: "Available",
- timestamp: "2 hours ago"
+ const SUPABASE_URL = window.SHAREPLATE_SUPABASE_URL || "";
+ const SUPABASE_ANON_KEY = window.SHAREPLATE_SUPABASE_ANON_KEY || "";
+ const supabaseReady = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase);
+ const db = supabaseReady ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+ let currentUser = null, listings = [], shelters = [];
+ const byId = id => document.getElementById(id);
+ const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+ function showToast(message, isError=false) {
+  const toast=byId("toast"); byId("toast-message").innerText=message;
+  byId("toast-icon").className=isError?"fa-solid fa-circle-exclamation text-red-400 text-lg":"fa-solid fa-circle-check text-brand-400 text-lg";
+  toast.classList.remove("translate-y-20","opacity-0"); toast.classList.add("translate-y-0","opacity-100");
+  setTimeout(()=>{toast.classList.remove("translate-y-0","opacity-100");toast.classList.add("translate-y-20","opacity-0");},3500);
  }
- ];
- let shelters = [
- {
- name: "Navjeevan Orphanage & Care",
- type: "Orphanage",
- contactName: "Sister Teresa",
- phone: "+91 98123 45678",
- capacity: 75,
- vehicle: "Yes (Auto/Van)",
- address: "Civil Lines, Near St. Mary Church"
- },
- {
- name: "Ashirwad Old Age Home",
- type: "Old Age Home",
- contactName: "Dr. R. K. Sharma",
- phone: "+91 98765 12345",
- capacity: 50,
- vehicle: "No (Need Delivery Support)",
- address: "Sector 12, Main Road"
- },
- {
- name: "Aashray Shelter & Community Kitchen",
- type: "Shelter Home",
- contactName: "Manoj Kumar",
- phone: "+91 99887 76655",
- capacity: 120,
- vehicle: "Yes (Auto/Van)",
- address: "Railway Station Road, Zone 2"
+ function requireAuth(){if(currentUser)return true;openAuthModal();showToast("Please sign in to continue.",true);return false;}
+ function openAuthModal(){const m=byId("auth-modal");m.classList.remove("hidden");m.classList.add("flex");}
+ function closeAuthModal(){const m=byId("auth-modal");m.classList.add("hidden");m.classList.remove("flex");}
+ async function handleAuth(event){
+  event.preventDefault(); if(!db){showToast("Add your Supabase URL and anon key in supabase-config.js first.",true);return;}
+  const {data,error}=await db.auth.signInWithPassword({email:byId("auth-email").value.trim(),password:byId("auth-password").value});
+  if(error){showToast(error.message,true);return;} currentUser=data.user;closeAuthModal();updateAuthButton();showToast("Signed in successfully.");await loadAll();
  }
- ];
- function switchTab(tabId) {
- const tabs = ['explore', 'donate', 'shelter', 'impact'];
- tabs.forEach(t => {
- const el = document.getElementById(`view-${t}`);
- const nav = document.getElementById(`nav-${t}`);
- if (t === tabId) {
- el.classList.remove('hidden');
- if (nav) {
- nav.className = "px-4 py-2 rounded-xl text-sm font-semibold text-brand-600 bg-brand-50 transition transform hover:scale-105";
+ async function handleSignUp(){
+  if(!db){showToast("Configure Supabase before creating an account.",true);return;}
+  const email=byId("auth-email").value.trim(),password=byId("auth-password").value;
+  if(!email||password.length<6){showToast("Enter a valid email and password (at least 6 characters).",true);return;}
+  const {data,error}=await db.auth.signUp({email,password});
+  if(error){showToast(error.message,true);return;}
+  if(data.session){currentUser=data.user;closeAuthModal();updateAuthButton();await loadAll();}
+  else showToast("Account created. Check your email to confirm, then sign in.");
  }
- } else {
- el.classList.add('hidden');
- if (nav) {
- nav.className = "px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition transform hover:scale-105";
+ async function signOut(){if(db)await db.auth.signOut();currentUser=null;updateAuthButton();await loadAll();showToast("Signed out.");}
+ function updateAuthButton(){const b=byId("auth-button");if(!b)return;b.textContent=currentUser?"Sign out":"Sign in";b.onclick=currentUser?signOut:openAuthModal;}
+ function switchTab(tabId){
+  if(["donate","shelter"].includes(tabId)&&!requireAuth())return;
+  ["explore","donate","shelter","impact"].forEach(t=>{const el=byId("view-"+t),nav=byId("nav-"+t);el.classList.toggle("hidden",t!==tabId);if(nav)nav.className=t===tabId?"px-4 py-2 rounded-xl text-sm font-semibold text-brand-600 bg-brand-50 transition transform hover:scale-105":"px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition transform hover:scale-105";});
+  window.scrollTo({top:0,behavior:"smooth"});if(tabId==="explore")renderListings();if(tabId==="impact"){renderSheltersDirectory();loadImpact();}
  }
+ function toggleMobileMenu(){byId("mobile-menu").classList.toggle("hidden");}
+ function selectPresetImage(element,url){document.querySelectorAll(".preset-img-card").forEach(card=>{card.classList.remove("border-brand-500");card.classList.add("border-transparent");card.querySelector("div").classList.add("opacity-0");});element.classList.remove("border-transparent");element.classList.add("border-brand-500");element.querySelector("div").classList.remove("opacity-0");byId("selected-image-url").value=url;byId("custom-image-url").value="";}
+ function updateCustomImage(url){if(url.trim()){byId("selected-image-url").value=url;document.querySelectorAll(".preset-img-card").forEach(c=>{c.classList.remove("border-brand-500");c.classList.add("border-transparent");});}}
+ async function loadAll(){if(!db){renderListings();renderSheltersDirectory();return;}
+  const [{data:food,error:foodError},{data:homes,error:homeError}]=await Promise.all([db.from("donations").select("*").order("created_at",{ascending:false}),db.from("shelters").select("*").order("created_at",{ascending:false})]);
+  if(foodError||homeError){showToast((foodError||homeError).message,true);return;}
+  listings=food||[];shelters=homes||[];renderListings();renderSheltersDirectory();await loadImpact();
  }
+ function renderListings(data=listings){
+  const container=byId("listings-container");byId("listing-count").innerText=data.length+" Listings";
+  if(!data.length){container.innerHTML='<div class="col-span-full py-16 text-center bg-white rounded-3xl border border-slate-200"><h3 class="text-lg font-bold">No surplus food listings found</h3><p class="text-slate-500 text-sm mt-1">Sign in and post a donation to get started.</p></div>';return;}
+  container.innerHTML=data.map(item=>'<article class="bg-white rounded-3xl overflow-hidden shadow-sm card-hover border border-slate-200 flex flex-col"><div class="relative h-48 bg-slate-100"><img src="'+escapeHtml(item.image_url||"https://placehold.co/600x400/10b981/ffffff?text=Surplus+Food")+'" alt="Food" class="w-full h-full object-cover"><span class="absolute top-3 right-3 px-3 py-1 rounded-full text-xs font-bold bg-brand-600 text-white">'+Number(item.plates_left)+' Plates</span></div><div class="p-6 flex-grow space-y-3"><div class="flex justify-between text-xs"><span class="text-slate-400">'+new Date(item.created_at).toLocaleString()+'</span><span class="text-emerald-700 font-semibold">'+escapeHtml(item.status)+'</span></div><h3 class="text-lg font-bold">'+escapeHtml(item.host_name)+'</h3><p class="text-xs bg-slate-50 p-3 rounded-xl">'+escapeHtml(item.food_items)+'</p><div class="text-xs text-slate-500 space-y-1"><p>Diet: '+escapeHtml(item.food_type)+'</p><p>Location: '+escapeHtml(item.location)+'</p><p>Pickup: '+escapeHtml(item.pickup_time)+'</p><p>Contact: '+escapeHtml(item.contact_name)+' · '+escapeHtml(item.contact_phone)+'</p></div><button '+(item.status!=="Available"?"disabled":"")+' onclick="openClaimModal(\''+item.id+'\',\''+escapeHtml(item.host_name).replace(/'/g,"&#39;")+'\')" class="w-full bg-slate-900 disabled:bg-slate-400 text-white rounded-xl py-3 text-sm font-semibold">Claim food</button></div></article>').join("");
+ }
+ function filterListings(){const q=byId("search-input").value.toLowerCase(),type=byId("filter-type").value;renderListings(listings.filter(x=>([x.host_name,x.location,x.food_items].join(" ").toLowerCase().includes(q))&&(type==="all"||x.food_type===type||x.food_type==="Both")));}
+ function resetFilters(){byId("search-input").value="";byId("filter-type").value="all";renderListings();}
+ async function handleDonationSubmit(event){
+  event.preventDefault();if(!requireAuth()||!db)return;
+  const row={user_id:currentUser.id,host_name:byId("host-name").value.trim(),contact_name:byId("contact-name").value.trim(),contact_phone:byId("contact-phone").value.trim(),food_type:byId("food-type").value,plates_left:Number(byId("plates-count").value),pickup_time:byId("pickup-time").value.trim(),location:byId("location").value.trim(),food_items:byId("food-items").value.trim(),image_url:byId("selected-image-url").value,status:"Available"};
+  const {error}=await db.from("donations").insert(row);if(error){showToast(error.message,true);return;}byId("donation-form").reset();showToast("Donation published.");await loadAll();switchTab("explore");
+ }
+ async function handleShelterSubmit(event){
+  event.preventDefault();if(!requireAuth()||!db)return;
+  const row={user_id:currentUser.id,name:byId("shelter-name").value.trim(),type:byId("shelter-type").value,contact_name:byId("shelter-contact-name").value.trim(),phone:byId("shelter-phone").value.trim(),capacity:Number(byId("shelter-capacity").value),vehicle:byId("shelter-vehicle").value,address:byId("shelter-address").value.trim()};
+  const {error}=await db.from("shelters").insert(row);if(error){showToast(error.message,true);return;}byId("shelter-form").reset();showToast("Shelter registered.");await loadAll();switchTab("impact");
+ }
+ function openClaimModal(id,name){if(!requireAuth())return;byId("claim-listing-id").value=id;byId("modal-event-name").innerText="Event: "+name;const m=byId("claim-modal");m.classList.remove("hidden");m.classList.add("flex");}
+ function closeClaimModal(){const m=byId("claim-modal");m.classList.add("hidden");m.classList.remove("flex");byId("claim-form").reset();}
+ async function submitClaim(event){
+  event.preventDefault();if(!requireAuth()||!db)return;
+  const row={donation_id:byId("claim-listing-id").value,user_id:currentUser.id,shelter_name:byId("claim-org").value.trim(),coordinator_name:byId("claim-name").value.trim(),phone:byId("claim-phone").value.trim(),pickup_time:byId("claim-time").value.trim()};
+  const {error}=await db.from("claims").insert(row);if(error){showToast(error.message,true);return;}closeClaimModal();showToast("Pickup request submitted.");await loadAll();
+ }
+ function renderSheltersDirectory(){const c=byId("shelters-directory");if(!shelters.length){c.innerHTML='<p class="text-sm text-slate-500">No shelters registered yet.</p>';return;}c.innerHTML=shelters.map(s=>'<div class="bg-slate-50 p-5 rounded-2xl border border-slate-200 space-y-2"><span class="text-xs font-semibold text-emerald-700">'+escapeHtml(s.type)+'</span><h4 class="font-bold">'+escapeHtml(s.name)+'</h4><p class="text-xs text-slate-500">'+escapeHtml(s.address)+'</p><p class="text-xs text-slate-600">'+escapeHtml(s.contact_name)+' · '+escapeHtml(s.phone)+'</p><p class="text-xs">Capacity: '+Number(s.capacity)+' · '+escapeHtml(s.vehicle)+'</p></div>').join("");}
+ async function loadImpact(){if(!db)return;const [{count:meals},{count:events},{count:homes}]=await Promise.all([db.from("claims").select("*",{count:"exact",head:true}),db.from("donations").select("*",{count:"exact",head:true}),db.from("shelters").select("*",{count:"exact",head:true})]);byId("statmeals").innerText=meals??0;byId("stat-events").innerText=events??0;byId("stat-shelters").innerText=homes??0;}
+ window.addEventListener("DOMContentLoaded",async()=>{
+  if(!supabaseReady){showToast("Backend setup needed: configure supabase-config.js and run supabase-schema.sql.",true);renderListings();return;}
+  const {data}=await db.auth.getSession();currentUser=data.session?.user||null;updateAuthButton();
+  db.auth.onAuthStateChange((_event,session)=>{currentUser=session?.user||null;updateAuthButton();});
+  await loadAll();
  });
- window.scrollTo({ top: 0, behavior: 'smooth' });
- if (tabId === 'explore') renderListings();
- if (tabId === 'impact') renderSheltersDirectory();
- }
- function toggleMobileMenu() {
- const menu = document.getElementById('mobile-menu');
- menu.classList.toggle('hidden');
- }
- function selectPresetImage(element, url) {
- document.querySelectorAll('.preset-img-card').forEach(card => {
- card.classList.remove('border-brand-500');
- card.classList.add('border-transparent');
- card.querySelector('div').classList.add('opacity-0');
- });
- element.classList.remove('border-transparent');
- element.classList.add('border-brand-500');
- element.querySelector('div').classList.remove('opacity-0');
- document.getElementById('selected-image-url').value = url;
- document.getElementById('custom-image-url').value = '';
- }
- function updateCustomImage(url) {
- if (url.trim() !== '') {
- document.getElementById('selected-image-url').value = url;
- document.querySelectorAll('.preset-img-card').forEach(card => {
- card.classList.remove('border-brand-500');
- card.classList.add('border-transparent');
- });
- }
- }
- function renderListings(filteredData = listings) {
- const container = document.getElementById('listings-container');
- const countEl = document.getElementById('listing-count');
- countEl.innerText = `${filteredData.length} Listings Active`;
- if (filteredData.length === 0) {
- container.innerHTML = `
- <div class="col-span-full py-16 text-center bg-white rounded-3xl border border-slate-200 animate-fade-in">
- <div class="w-16 h-16 bg-slate-100 text-slate-400 rounded-2xl flex items-center justify-center mx-auto mb-4 text-2xl">
- <i class="fa-solid fa-bowl-food"></i>
- </div>
- <h3 class="text-lg font-bold text-slate-800">No surplus food listings found</h3>
- <p class="text-slate-500 text-sm mt-1">Try adjusting your search filters or post a new donation.</p>
- </div>
- `;
- return;
- }
- container.innerHTML = filteredData.map(item => `
- <div class="bg-white rounded-3xl overflow-hidden shadow-sm card-hover border border-slate-200 flex flex-col group animate-fade-in">
- <div class="relative h-48 overflow-hidden bg-slate-100">
- <img src="${item.imageUrl}" alt="Food" onerror="this.src='https://placehold.co/600x400/10b981/ffffff?text=Surplus+Food'" class="w-full h-full object-cover group-hover:scale-110 transition duration-700 ease-out">
- <div class="absolute top-3 left-3 flex gap-2">
- <span class="px-3 py-1 rounded-full text-xs font-bold bg-white/90 backdrop-blur-md text-slate-900 shadow-sm">
- ${item.foodType === 'Veg' ? ' Pure Veg' : item.foodType === 'Non-Veg' ? ' Non-Veg' : ' Veg & Non-Veg'}
- </span>
- </div>
- <div class="absolute top-3 right-3">
- <span class="px-3 py-1 rounded-full text-xs font-bold bg-brand-600 text-white shadow-md animate-pulse">
- ${item.plates} Plates Left
- </span>
- </div>
- </div>
-
- <div class="p-6 flex-grow flex flex-col justify-between space-y-4">
- <div class="space-y-2">
- <div class="flex items-center justify-between text-xs text-slate-400">
- <span><i class="fa-regular fa-clock mr-1"></i>${item.timestamp}</span>
- <span class="font-medium text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded">${item.status}</span>
- </div>
- <h3 class="text-lg font-bold text-slate-900 group-hover:text-brand-600 transition">${item.hostName}</h3>
- <p class="text-slate-600 text-xs line-clamp-2 leading-relaxed bg-slate-50 p-2.5 rounded-xl border border-slate-100">
- <i class="fa-solid fa-utensils text-brand-500 mr-1.5"></i>${item.foodItems}
- </p>
- <div class="space-y-1.5 text-xs text-slate-500 pt-1">
- <p class="flex items-center"><i class="fa-solid fa-location-dot w-4 text-brand-500 mr-2"></i><span class="truncate">${item.location}</span></p>
- <p class="flex items-center"><i class="fa-regular fa-hourglass-half w-4 text-brand-500 mr-2"></i><span>Pickup: ${item.pickupTime}</span></p>
- <p class="flex items-center"><i class="fa-solid fa-user-shield w-4 text-brand-500 mr-2"></i><span>Host Contact: ${item.contactName} (${item.phone})</span></p>
- </div>
- </div>
- <div class="pt-2 border-t border-slate-100">
- <button onclick="openClaimModal(${item.id}, '${item.hostName.replace(/'/g, "\\'")}')" class="w-full bg-slate-900 hover:bg-brand-600 text-white font-semibold py-2.5 px-4 rounded-xl text-xs shadow-md transition transform active:scale-95 flex items-center justify-center">
- <i class="fa-solid fa-hand-holding-heart mr-2"></i>Claim Food for Shelter
- </button>
- </div>
- </div>
- </div>
- `).join('');
- }
- function filterListings() {
- const query = document.getElementById('search-input').value.toLowerCase();
- const typeFilter = document.getElementById('filter-type').value;
- const filtered = listings.filter(item => {
- const matchesQuery = item.hostName.toLowerCase().includes(query) ||
- item.location.toLowerCase().includes(query) ||
- item.foodItems.toLowerCase().includes(query);
- const matchesType = typeFilter === 'all' || item.foodType === typeFilter || (typeFilter === 'Both' && item.foodType === 'Both');
- return matchesQuery && matchesType;
- });
- renderListings(filtered);
- }
- function resetFilters() {
- document.getElementById('search-input').value = '';
- document.getElementById('filter-type').value = 'all';
- renderListings(listings);
- }
- function handleDonationSubmit(event) {
- event.preventDefault();
- const newListing = {
- id: Date.now(),
- hostName: document.getElementById('host-name').value,
- contactName: document.getElementById('contact-name').value,
- phone: document.getElementById('contact-phone').value,
- foodType: document.getElementById('food-type').value,
- plates: parseInt(document.getElementById('plates-count').value),
- pickupTime: document.getElementById('pickup-time').value,
- location: document.getElementById('location').value,
- foodItems: document.getElementById('food-items').value,
- imageUrl: document.getElementById('selected-image-url').value,
- status: "Available",
- timestamp: "Just now"
- };
- listings.unshift(newListing);
- showToast("Surplus food listing published successfully! Shelters notified.");
- document.getElementById('donation-form').reset();
- switchTab('explore');
- }
- function handleShelterSubmit(event) {
- event.preventDefault();
- const newShelter = {
- name: document.getElementById('shelter-name').value,
- type: document.getElementById('shelter-type').value,
- contactName: document.getElementById('shelter-contact-name').value,
- phone: document.getElementById('shelter-phone').value,
- capacity: parseInt(document.getElementById('shelter-capacity').value),
- vehicle: document.getElementById('shelter-vehicle').value,
- address: document.getElementById('shelter-address').value
- };
- shelters.unshift(newShelter);
- showToast("Shelter registered successfully in the network!");
- document.getElementById('shelter-form').reset();
- switchTab('impact');
- }
- function openClaimModal(id, eventName) {
- document.getElementById('claim-listing-id').value = id;
- document.getElementById('modal-event-name').innerText = `Event: ${eventName}`;
- const modal = document.getElementById('claim-modal');
- modal.classList.remove('hidden');
- modal.classList.add('flex');
- }
- function closeClaimModal() {
- const modal = document.getElementById('claim-modal');
- modal.classList.remove('flex');
- modal.classList.add('hidden');
- document.getElementById('claim-form').reset();
- }
- function submitClaim(event) {
- event.preventDefault();
- const id = parseInt(document.getElementById('claim-listing-id').value);
- const org = document.getElementById('claim-org').value;
-
- const listing = listings.find(l => l.id === id);
- if (listing) {
- listing.status = `Claimed by ${org}`;
- }
- closeClaimModal();
- showToast("Pickup confirmed! Event host and coordinator have been linked.");
- renderListings();
- }
- function renderSheltersDirectory() {
- const container = document.getElementById('shelters-directory');
- container.innerHTML = shelters.map(s => `
- <div class="bg-slate-50 p-5 rounded-2xl border border-slate-200 space-y-3 card-hover animate-fade-in">
- <div class="flex items-center justify-between">
- <span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">${s.type}</span>
- <span class="text-xs font-medium text-slate-500"><i class="fa-solid fa-users text-brand-500 mr-1"></i>Capacity: ${s.capacity}</span>
- </div>
- <div>
- <h4 class="font-bold text-slate-900 text-base">${s.name}</h4>
- <p class="text-xs text-slate-500 mt-0.5"><i class="fa-solid fa-location-dot mr-1 text-slate-400"></i>${s.address}</p>
- </div>
- <div class="pt-2 border-t border-slate-200 text-xs text-slate-600 flex items-center justify-between">
- <span><i class="fa-solid fa-phone mr-1 text-brand-600"></i>${s.contactName} (${s.phone})</span>
- <span class="text-emerald-700 font-semibold">${s.vehicle.includes('Yes') ? ' Has Vehicle' : ' Needs Support'}</span>
- </div>
- </div>
- `).join('');
- }
- function showToast(message) {
- const toast = document.getElementById('toast');
- document.getElementById('toast-message').innerText = message;
- toast.classList.remove('translate-y-20', 'opacity-0');
- toast.classList.add('translate-y-0', 'opacity-100');
- setTimeout(() => {
- toast.classList.remove('translate-y-0', 'opacity-100');
- toast.classList.add('translate-y-20', 'opacity-0');
- }, 3500);
- }
- window.onload = function() {
- renderListings();
- };
  </script>
 </body>
 </html>
