@@ -361,7 +361,29 @@
           </div>
           <div>
             <label class="block text-sm font-semibold text-slate-700 mb-2">Full Address & Landmark <span class="text-red-500">*</span></label>
-            <input type="text" id="shelter-address" required placeholder="e.g., Near City Hospital, Civil Lines, Zone 3" class="w-full px-4 py-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-500 text-sm transition">
+            <input type="text" id="shelter-address" required placeholder="Search or enter the NGO address" class="w-full px-4 py-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-500 text-sm transition">
+            <p class="text-xs text-slate-500 mt-2">Select the exact registered NGO location on the interactive map below. The confirmed pin is saved with your registration.</p>
+          </div>
+          <div class="rounded-2xl border border-slate-200 p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div><h3 class="font-bold text-slate-900">NGO location on map</h3><p class="text-xs text-slate-500">Search an address or tap anywhere on the map to place the pin.</p></div>
+              <button type="button" onclick="openShelterMap()" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold"><i class="fa-solid fa-map-location-dot mr-2"></i>Choose location on map</button>
+            </div>
+            <div id="shelter-map-panel" class="space-y-3">
+              <div class="flex flex-col sm:flex-row gap-2">
+                <input id="shelter-map-search" type="search" placeholder="Search NGO address, area or landmark" class="min-w-0 flex-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm">
+                <button type="button" onclick="searchShelterMap()" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold">Search</button>
+                <button type="button" onclick="useMyShelterLocation()" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold"><i class="fa-solid fa-location-crosshairs mr-1"></i>Use my location</button>
+              </div>
+              <div id="shelter-map" class="w-full rounded-xl border border-slate-200" style="height:360px;min-height:300px;z-index:1"></div>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <p id="shelter-map-status" class="text-xs text-slate-500">No NGO location selected yet.</p>
+                <button type="button" onclick="confirmShelterMapLocation()" class="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold"><i class="fa-solid fa-check mr-1"></i>Confirm this NGO location</button>
+              </div>
+            </div>
+            <input type="hidden" id="shelter-latitude">
+            <input type="hidden" id="shelter-longitude">
+            <p id="shelter-location-confirmed" class="hidden text-sm font-semibold text-emerald-700"><i class="fa-solid fa-circle-check mr-1"></i>NGO map location confirmed.</p>
           </div>
 
           <div class="pt-4">
@@ -904,7 +926,14 @@
       event.preventDefault();
       if (!requireAuth() || !db) return;
       const address = byId("shelter-address").value.trim();
-      const coords = await geocodeAddress(address);
+      const latitude = byId("shelter-latitude").value;
+      const longitude = byId("shelter-longitude").value;
+      if (!shelterPointConfirmed || !latitude || !longitude) {
+        showToast("Please choose and confirm the NGO's exact location on the map before registering.", true);
+        openShelterMap();
+        return;
+      }
+      const coords = { lat: Number(latitude), lng: Number(longitude) };
       const row = {
         user_id: currentUser.id,
         name: byId("shelter-name").value.trim(),
@@ -1151,6 +1180,108 @@
     const shelterCoordCache = new Map();
     const donationCoordCache = new Map();
     let lastGeocodeAt = 0;
+    let shelterMap = null;
+    let shelterMapMarker = null;
+    let pendingShelterPoint = null;
+    let shelterPointConfirmed = false;
+
+    function openShelterMap() {
+      const panel = byId("shelter-map-panel");
+      if (!panel) return;
+      panel.classList.remove("hidden");
+      if (!window.L) {
+        byId("shelter-map-status").textContent = "Map library did not load. Check your internet connection and refresh.";
+        return;
+      }
+      if (!shelterMap) {
+        shelterMap = L.map("shelter-map").setView([20.5937, 78.9629], 5);
+        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+          maxZoom: 19,
+          attribution: "&copy; OpenStreetMap contributors"
+        }).addTo(shelterMap);
+        shelterMap.on("click", event => setShelterMapPoint(event.latlng.lat, event.latlng.lng, false));
+      }
+      setTimeout(() => shelterMap.invalidateSize(), 150);
+      const savedLat = Number(byId("shelter-latitude").value);
+      const savedLng = Number(byId("shelter-longitude").value);
+      if (!pendingShelterPoint && Number.isFinite(savedLat) && Number.isFinite(savedLng) &&
+          byId("shelter-latitude").value && byId("shelter-longitude").value) {
+        setShelterMapPoint(savedLat, savedLng, false);
+      }
+    }
+
+    function setShelterMapPoint(lat, lng, confirmed = false) {
+      const point = { lat: Number(lat), lng: Number(lng) };
+      if (!Number.isFinite(point.lat) || !Number.isFinite(point.lng) ||
+          point.lat < -90 || point.lat > 90 || point.lng < -180 || point.lng > 180) return;
+      pendingShelterPoint = point;
+      shelterPointConfirmed = false;
+      byId("shelter-latitude").value = "";
+      byId("shelter-longitude").value = "";
+      byId("shelter-location-confirmed").classList.add("hidden");
+      if (shelterMapMarker) shelterMapMarker.setLatLng([point.lat, point.lng]);
+      else shelterMapMarker = L.marker([point.lat, point.lng], { draggable: true }).addTo(shelterMap);
+      shelterMapMarker.off("dragend");
+      shelterMapMarker.on("dragend", event => {
+        const p = event.target.getLatLng();
+        setShelterMapPoint(p.lat, p.lng, false);
+      });
+      shelterMap.setView([point.lat, point.lng], Math.max(shelterMap.getZoom(), 15));
+      byId("shelter-map-status").textContent = "Pin selected: " + point.lat.toFixed(6) + ", " + point.lng.toFixed(6) + ". Press Confirm to save this location.";
+      if (confirmed) confirmShelterMapLocation();
+    }
+
+    async function searchShelterMap() {
+      const query = byId("shelter-map-search").value.trim() || byId("shelter-address").value.trim();
+      if (!query) return showToast("Enter an NGO address or landmark to search.", true);
+      const point = await geocodeAddress(query);
+      if (!point) return showToast("Could not find that location. Try a nearby area or landmark.", true);
+      setShelterMapPoint(point.lat, point.lng, false);
+      const reverse = await reverseGeocodeShelterPoint(point.lat, point.lng);
+      if (reverse) byId("shelter-address").value = reverse;
+    }
+
+    function useMyShelterLocation() {
+      if (!navigator.geolocation) return showToast("This browser does not support location access.", true);
+      if (!confirm("Use this device's current location as the NGO address? Your browser will ask for permission.")) return;
+      navigator.geolocation.getCurrentPosition(async position => {
+        const { latitude, longitude } = position.coords;
+        setShelterMapPoint(latitude, longitude, false);
+        const address = await reverseGeocodeShelterPoint(latitude, longitude);
+        if (address) byId("shelter-address").value = address;
+      }, error => showToast("Could not get your location: " + error.message, true), {
+        enableHighAccuracy: true, timeout: 15000, maximumAge: 0
+      });
+    }
+
+    async function reverseGeocodeShelterPoint(lat, lng) {
+      try {
+        const response = await fetch("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=" +
+          encodeURIComponent(lat) + "&lon=" + encodeURIComponent(lng));
+        if (!response.ok) return "";
+        const result = await response.json();
+        return result.display_name || "";
+      } catch (_) { return ""; }
+    }
+
+    function confirmShelterMapLocation() {
+      if (!pendingShelterPoint) return showToast("Choose a pin on the map first.", true);
+      shelterPointConfirmed = true;
+      byId("shelter-latitude").value = pendingShelterPoint.lat.toFixed(7);
+      byId("shelter-longitude").value = pendingShelterPoint.lng.toFixed(7);
+      byId("shelter-location-confirmed").classList.remove("hidden");
+      byId("shelter-map-status").textContent = "Confirmed NGO coordinates: " +
+        pendingShelterPoint.lat.toFixed(6) + ", " + pendingShelterPoint.lng.toFixed(6);
+      showToast("NGO location confirmed.");
+    }
+
+    byId("shelter-address").addEventListener("input", () => {
+      shelterPointConfirmed = false;
+      pendingShelterPoint = null;
+      byId("shelter-latitude").value = "";
+      byId("shelter-longitude").value = "";
+      byId("shelter-location-confirmed").classList.add("hidden");
+    });
 
     async function geocodeAddress(address) {
       const query = String(address || "").trim();
