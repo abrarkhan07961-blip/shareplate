@@ -726,18 +726,45 @@
       renderListings();
     }
 
+    // SharePlate launches in the Mysuru service area only.
+    // Bounds are an operational city-area fence, not a cadastral MCC ward boundary.
+    const MYSURU_SERVICE_BOUNDS = {
+      south: 12.19,
+      west: 76.54,
+      north: 12.40,
+      east: 76.75
+    };
+    const MYSURU_MAP_BOUNDS = L.latLngBounds(
+      [MYSURU_SERVICE_BOUNDS.south, MYSURU_SERVICE_BOUNDS.west],
+      [MYSURU_SERVICE_BOUNDS.north, MYSURU_SERVICE_BOUNDS.east]
+    );
+    const MYSURU_SEARCH_VIEWBOX = "76.54,12.40,76.75,12.19";
+
     let donationMap = null;
     let donationMapMarker = null;
     let pendingDonationPoint = null;
+
+    function isInsideMysuruServiceArea(lat, lng) {
+      return Number.isFinite(lat) && Number.isFinite(lng) &&
+        lat >= MYSURU_SERVICE_BOUNDS.south && lat <= MYSURU_SERVICE_BOUNDS.north &&
+        lng >= MYSURU_SERVICE_BOUNDS.west && lng <= MYSURU_SERVICE_BOUNDS.east;
+    }
 
     function toggleDonationMap() {
       const panel = byId("donation-map-panel");
       panel.classList.toggle("hidden");
       if (!panel.classList.contains("hidden")) {
         if (!donationMap) {
-          donationMap = L.map("donation-map").setView([12.2958, 76.6394], 13);
-          L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+          donationMap = L.map("donation-map", {
+            minZoom: 11,
             maxZoom: 19,
+            maxBounds: MYSURU_MAP_BOUNDS,
+            maxBoundsViscosity: 1
+          }).fitBounds(MYSURU_MAP_BOUNDS);
+          L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            minZoom: 11,
+            maxZoom: 19,
+            noWrap: true,
             attribution: '&copy; OpenStreetMap contributors'
           }).addTo(donationMap);
           donationMap.on("click", event => setDonationMapPoint(event.latlng.lat, event.latlng.lng, true));
@@ -747,6 +774,15 @@
     }
 
     async function setDonationMapPoint(lat, lng, lookupAddress) {
+      if (!isInsideMysuruServiceArea(lat, lng)) {
+        if (donationMapMarker && pendingDonationPoint) {
+          donationMapMarker.setLatLng([pendingDonationPoint.lat, pendingDonationPoint.lng]);
+        }
+        showToast("SharePlate pickup locations are currently limited to Mysuru city.", true);
+        byId("map-location-hint").innerText = "Choose a pickup point inside the Mysuru service area.";
+        return false;
+      }
+
       pendingDonationPoint = { lat, lng };
       if (!donationMapMarker) {
         donationMapMarker = L.marker([lat, lng], { draggable: true }).addTo(donationMap);
@@ -769,29 +805,37 @@
             if (result.display_name) byId("location").value = result.display_name;
           }
         } catch (error) {
-          byId("map-location-hint").innerText = "Pin selected. You can enter the address manually if needed.";
+          byId("map-location-hint").innerText = "Pin selected. Enter the pickup address manually if reverse lookup is unavailable.";
         }
       }
-      byId("map-location-hint").innerText = "Location selected. Drag the pin or tap elsewhere to adjust it.";
+      byId("map-location-hint").innerText = "Mysuru pickup point selected. Drag the pin or tap elsewhere to adjust it.";
+      return true;
     }
 
     async function searchDonationMap() {
       const query = byId("map-location-search").value.trim();
       if (!query) return;
-      byId("map-location-hint").innerText = "Searching for that place…";
+      byId("map-location-hint").innerText = "Searching within Mysuru…";
       try {
-        const response = await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=" + encodeURIComponent(query));
+        const localQuery = /mysuru|mysore/i.test(query) ? query : query + ", Mysuru, Karnataka, India";
+        const url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&bounded=1&viewbox=" +
+          encodeURIComponent(MYSURU_SEARCH_VIEWBOX) + "&q=" + encodeURIComponent(localQuery);
+        const response = await fetch(url);
         if (!response.ok) throw new Error("Search unavailable");
         const results = await response.json();
-        if (!results.length) {
-          byId("map-location-hint").innerText = "No matching place found. Try a nearby landmark or full address.";
+        const localResult = results.find(result =>
+          isInsideMysuruServiceArea(Number(result.lat), Number(result.lon))
+        );
+        if (!localResult) {
+          byId("map-location-hint").innerText = "No matching place found inside the Mysuru service area. Try a Mysuru locality or landmark.";
           return;
         }
-        await setDonationMapPoint(Number(results[0].lat), Number(results[0].lon), false);
-        byId("location").value = results[0].display_name;
-        byId("map-location-hint").innerText = "Place found. Tap the map to fine-tune the pin.";
+        const selected = await setDonationMapPoint(Number(localResult.lat), Number(localResult.lon), false);
+        if (!selected) return;
+        byId("location").value = localResult.display_name;
+        byId("map-location-hint").innerText = "Place found in Mysuru. Tap the map to fine-tune the pin.";
       } catch (error) {
-        byId("map-location-hint").innerText = "Could not search right now. You can select the location directly on the map.";
+        byId("map-location-hint").innerText = "Could not search right now. Try a Mysuru locality or select the point on the map.";
       }
     }
 
@@ -802,30 +846,42 @@
       }
       navigator.geolocation.getCurrentPosition(
         position => {
+          if (!isInsideMysuruServiceArea(position.coords.latitude, position.coords.longitude)) {
+            showToast("Your current location is outside SharePlate's Mysuru service area. Search for the pickup venue in Mysuru instead.", true);
+            return;
+          }
           if (byId("donation-map-panel").classList.contains("hidden")) toggleDonationMap();
           setTimeout(() => setDonationMapPoint(position.coords.latitude, position.coords.longitude, true), 150);
         },
-        () => showToast("Location permission was not granted. Search or pin the place on the map instead.", true),
+        () => showToast("Location permission was not granted. Search for a Mysuru place or pin it on the map.", true),
         { enableHighAccuracy: true, timeout: 12000 }
       );
     }
 
     function confirmDonationMapLocation() {
-      if (!pendingDonationPoint) {
-        showToast("Choose a point on the map first.", true);
+      if (!pendingDonationPoint ||
+          !isInsideMysuruServiceArea(pendingDonationPoint.lat, pendingDonationPoint.lng) ||
+          !byId("location-latitude").value || !byId("location-longitude").value) {
+        showToast("Choose a pickup point inside Mysuru on the map first.", true);
         return;
       }
       if (!byId("location").value.trim()) {
-        showToast("Enter or search the event address before continuing.", true);
+        showToast("Enter or search the pickup address before continuing.", true);
         return;
       }
       byId("donation-map-panel").classList.add("hidden");
-      showToast("Map location added.");
+      showToast("Mysuru pickup location added.");
     }
 
     async function handleDonationSubmit(event) {
       event.preventDefault();
       if (!requireAuth() || !db) return;
+      if (!pendingDonationPoint ||
+          !isInsideMysuruServiceArea(pendingDonationPoint.lat, pendingDonationPoint.lng) ||
+          !byId("location-latitude").value || !byId("location-longitude").value) {
+        showToast("Select and confirm a pickup pin inside Mysuru before publishing.", true);
+        return;
+      }
       const row = {
         user_id: currentUser.id,
         host_name: byId("host-name").value.trim(),
@@ -847,6 +903,12 @@
         return;
       }
       byId("donation-form").reset();
+      pendingDonationPoint = null;
+      if (donationMapMarker && donationMap) {
+        donationMap.removeLayer(donationMapMarker);
+        donationMapMarker = null;
+      }
+      byId("map-location-hint").innerText = "Search for a Mysuru locality or tap the map to place the pickup pin.";
       showToast("Donation published.");
       await loadAll();
       switchTab("explore");
