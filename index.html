@@ -685,7 +685,7 @@
               '<p>Pickup: ' + escapeHtml(item.pickup_time) + '</p>' +
               '<p>Contact: ' + escapeHtml(item.contact_name) + ' · ' + escapeHtml(item.contact_phone) + '</p>' +
             '</div>' +
-            '<button ' + (item.status !== "Available" ? "disabled" : "") + ' onclick="openClaimModal(\\'' + item.id + '\\')" class="w-full bg-slate-900 disabled:bg-slate-400 text-white rounded-xl py-3 text-sm font-semibold">Claim food</button>' +
+            '<button ' + (item.status !== "Available" ? "disabled" : "") + ' onclick="openClaimModal(\'' + item.id + '\')" class="w-full bg-slate-900 disabled:bg-slate-400 text-white rounded-xl py-3 text-sm font-semibold">Claim food</button>' +
           '</div>' +
         '</article>'
       ).join("");
