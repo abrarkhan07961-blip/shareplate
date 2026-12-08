@@ -87,6 +87,7 @@
         <button onclick="switchTab('shelter')" id="nav-shelter" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition transform hover:scale-105">
           <i class="fa-solid fa-house-chimney-user mr-2"></i>Shelter / NGO Register
         </button>
+        <button onclick="switchTab('pickups')" id="nav-pickups" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition transform hover:scale-105"><i class="fa-solid fa-route mr-2"></i>Pickups</button>
         <button onclick="switchTab('impact')" id="nav-impact" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition transform hover:scale-105">
           <i class="fa-solid fa-chart-line mr-2"></i>Live Impact
         </button>
@@ -114,6 +115,7 @@
       <button onclick="switchTab('shelter'); toggleMobileMenu();" class="w-full text-left px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-700 hover:bg-slate-100 transition">
         <i class="fa-solid fa-house-chimney-user mr-2"></i>Shelter / NGO Register
       </button>
+      <button onclick="switchTab('pickups'); toggleMobileMenu();" class="w-full text-left px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-700 hover:bg-slate-100 transition"><i class="fa-solid fa-route mr-2"></i>Pickup Requests</button>
       <button onclick="switchTab('impact'); toggleMobileMenu();" class="w-full text-left px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-700 hover:bg-slate-100 transition">
         <i class="fa-solid fa-chart-line mr-2"></i>Live Impact
       </button>
@@ -343,6 +345,21 @@
           </div>
 
           <div>
+            <label class="block text-sm font-semibold text-slate-700 mb-2">Food Types Your Organization Can Accept</label>
+            <select id="shelter-food-preferences" class="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm bg-white">
+              <option value="Both">Vegetarian and non-vegetarian</option>
+              <option value="Veg">Vegetarian only</option>
+              <option value="Non-Veg">Non-vegetarian only</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-sm font-semibold text-slate-700 mb-2">Usual Pickup Availability (optional)</label>
+            <div class="grid grid-cols-2 gap-3">
+              <label class="text-xs text-slate-500">From<input id="shelter-pickup-start" type="time" class="mt-1 w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-800"></label>
+              <label class="text-xs text-slate-500">Until<input id="shelter-pickup-end" type="time" class="mt-1 w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-800"></label>
+            </div>
+          </div>
+          <div>
             <label class="block text-sm font-semibold text-slate-700 mb-2">Full Address & Landmark <span class="text-red-500">*</span></label>
             <input type="text" id="shelter-address" required placeholder="e.g., Near City Hospital, Civil Lines, Zone 3" class="w-full px-4 py-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-brand-500 text-sm transition">
           </div>
@@ -413,6 +430,17 @@
         <div id="shelters-directory" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           <!-- Dynamic shelters list -->
         </div>
+      </div>
+    </section>
+
+    <section id="view-pickups" class="hidden space-y-6 animate-fade-in">
+      <div class="bg-white rounded-3xl p-6 md:p-8 shadow-sm border border-slate-200">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-2">
+          <div><h2 class="text-2xl font-extrabold text-slate-900">Pickup requests & live tracking</h2>
+          <p class="text-sm text-slate-500 mt-1">Donors approve requests. Volunteers share location only after approval and explicit browser permission.</p></div>
+          <button onclick="loadPickupRequests()" class="px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold hover:bg-slate-50"><i class="fa-solid fa-rotate mr-2"></i>Refresh</button>
+        </div>
+        <div id="pickup-requests-list" class="space-y-4 mt-6"><p class="text-sm text-slate-500">Sign in to view your pickup requests.</p></div>
       </div>
     </section>
 
@@ -509,6 +537,8 @@
     const supabaseReady = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase);
     const db = supabaseReady ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
     let currentUser = null, listings = [], shelters = [];
+    let pickupWatchId = null, pickupWatchClaimId = null, pickupRealtimeChannel = null, pickupMaps = {};
+    let ngoMatchRealtimeChannel = null;
     const byId = id => document.getElementById(id);
     const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -592,6 +622,20 @@
     }
 
     async function signOut() {
+      if (pickupWatchClaimId && db) {
+        await db.from("pickup_tracking")
+          .update({ is_sharing: false, updated_at: new Date().toISOString() })
+          .eq("claim_id", pickupWatchClaimId);
+      }
+      stopLocalPickupWatch();
+      if (pickupRealtimeChannel && db) {
+        await db.removeChannel(pickupRealtimeChannel);
+        pickupRealtimeChannel = null;
+      }
+      if (ngoMatchRealtimeChannel && db) {
+        await db.removeChannel(ngoMatchRealtimeChannel);
+        ngoMatchRealtimeChannel = null;
+      }
       if (db) await db.auth.signOut();
       currentUser = null;
       updateAuthButton();
@@ -607,8 +651,8 @@
     }
 
     function switchTab(tabId) {
-      if (["donate", "shelter"].includes(tabId) && !requireAuth()) return;
-      ["explore", "donate", "shelter", "impact"].forEach(t => {
+      if (["donate", "shelter", "pickups"].includes(tabId) && !requireAuth()) return;
+      ["explore", "donate", "shelter", "impact", "pickups"].forEach(t => {
         const el = byId("view-" + t), nav = byId("nav-" + t);
         el.classList.toggle("hidden", t !== tabId);
         if (nav) {
@@ -623,6 +667,7 @@
         renderSheltersDirectory();
         loadImpact();
       }
+      if (tabId === "pickups") loadPickupRequests();
     }
 
     function toggleMobileMenu() {
@@ -675,6 +720,7 @@
 
       listings = food || [];
       shelters = homes || [];
+      subscribeNGOMatchingRealtime();
       renderListings();
       renderSheltersDirectory();
       await loadImpact();
@@ -706,6 +752,8 @@
               '<p>Pickup: ' + escapeHtml(item.pickup_time) + '</p>' +
               '<p>Contact: ' + escapeHtml(item.contact_name) + ' · ' + escapeHtml(item.contact_phone) + '</p>' +
             '</div>' +
+            '<button type="button" onclick="rankNGOsForDonation(\'' + item.id + '\')" class="w-full border border-emerald-600 text-emerald-700 rounded-xl py-2.5 text-sm font-semibold hover:bg-emerald-50"><i class="fa-solid fa-wand-magic-sparkles mr-2"></i>AI rank best-fit NGOs</button>' +
+            '<div id="ngo-rankings-' + item.id + '" class="ngo-rankings-panel hidden mt-3 space-y-2"></div>' +
             '<button ' + (item.status !== "Available" ? "disabled" : "") + ' onclick="openClaimModal(\'' + item.id + '\')" class="w-full bg-slate-900 disabled:bg-slate-400 text-white rounded-xl py-3 text-sm font-semibold">Claim food</button>' +
           '</div>' +
         '</article>'
@@ -855,6 +903,8 @@
     async function handleShelterSubmit(event) {
       event.preventDefault();
       if (!requireAuth() || !db) return;
+      const address = byId("shelter-address").value.trim();
+      const coords = await geocodeAddress(address);
       const row = {
         user_id: currentUser.id,
         name: byId("shelter-name").value.trim(),
@@ -863,7 +913,12 @@
         phone: byId("shelter-phone").value.trim(),
         capacity: Number(byId("shelter-capacity").value),
         vehicle: byId("shelter-vehicle").value,
-        address: byId("shelter-address").value.trim()
+        address,
+        latitude: coords?.lat ?? null,
+        longitude: coords?.lng ?? null,
+        food_preferences: byId("shelter-food-preferences").value,
+        pickup_start_time: byId("shelter-pickup-start").value || null,
+        pickup_end_time: byId("shelter-pickup-end").value || null
       };
       const { error } = await db.from("shelters").insert(row);
       if (error) {
@@ -950,6 +1005,329 @@
       }
     }
 
+
+    async function loadPickupRequests() {
+      const target = byId("pickup-requests-list");
+      if (!target) return;
+      if (!currentUser || !db) {
+        target.innerHTML = '<p class="text-sm text-slate-500">Sign in to view pickup requests.</p>';
+        return;
+      }
+      target.innerHTML = '<p class="text-sm text-slate-500">Loading pickup requests…</p>';
+      const { data, error } = await db.rpc("get_my_pickup_requests");
+      if (error) {
+        target.innerHTML = '<p class="text-sm text-red-600">Could not load pickup requests: ' + escapeHtml(error.message) + '</p>';
+        return;
+      }
+      const rows = data || [];
+      if (!rows.length) {
+        target.innerHTML = '<div class="rounded-2xl bg-slate-50 p-6 text-center text-sm text-slate-500">No pickup requests yet. Requests for your food listings will appear here.</div>';
+        return;
+      }
+      target.innerHTML = rows.map(r => {
+        const donor = r.donor_id === currentUser.id;
+        const status = String(r.claim_status || "");
+        const badge = status === "Approved" ? "bg-emerald-100 text-emerald-700" : status === "Requested" ? "bg-amber-100 text-amber-700" : "bg-slate-100 text-slate-600";
+        let actions = "";
+        if (donor && status === "Requested") {
+          actions = '<div class="flex flex-wrap gap-2 mt-4"><button onclick="approvePickup(\'' + r.claim_id + '\')" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold">Approve pickup</button><button onclick="rejectPickup(\'' + r.claim_id + '\')" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold">Reject</button></div>';
+        } else if (!donor && status === "Approved") {
+          actions = '<div class="flex flex-wrap gap-2 mt-4"><button onclick="startPickupSharing(\'' + r.claim_id + '\')" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold">Start live location sharing</button><button onclick="stopPickupSharing(\'' + r.claim_id + '\')" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold">Stop sharing</button><button onclick="completePickup(\'' + r.claim_id + '\')" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold">Mark pickup complete</button></div><p class="text-xs text-slate-500 mt-2">GPS starts only when you press Start and grant browser permission.</p>';
+        } else if (donor && status === "Approved") {
+          actions = '<div class="flex flex-wrap gap-2 mt-4"><button onclick="completePickup(\'' + r.claim_id + '\')" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold">Mark pickup complete</button></div><div id="pickup-map-' + r.claim_id + '" class="mt-4 rounded-xl border border-slate-200" style="height:260px"></div><p id="pickup-map-status-' + r.claim_id + '" class="text-xs text-slate-500 mt-2">Waiting for the volunteer to opt in to location sharing.</p>';
+        }
+        return '<article class="rounded-2xl border border-slate-200 p-5"><div class="flex flex-wrap justify-between gap-2"><div><h3 class="font-bold text-slate-900">' + escapeHtml(r.host_name || "Food pickup") + '</h3><p class="text-sm text-slate-600 mt-1">' + (donor ? "Requested by " + escapeHtml(r.shelter_name) : "Your request for " + escapeHtml(r.shelter_name)) + '</p><p class="text-xs text-slate-500 mt-1">' + escapeHtml(r.donation_location || "Location not provided") + ' · Pickup: ' + escapeHtml(r.pickup_time) + '</p></div><span class="h-fit px-3 py-1 rounded-full text-xs font-bold ' + badge + '">' + escapeHtml(status) + '</span></div>' + actions + '</article>';
+      }).join("");
+      for (const r of rows) {
+        if (r.donor_id === currentUser.id && r.claim_status === "Approved") await refreshDonorPickupMap(r.claim_id);
+      }
+      if (pickupRealtimeChannel) await db.removeChannel(pickupRealtimeChannel);
+      pickupRealtimeChannel = db.channel("pickup-tracking-" + currentUser.id)
+        .on("postgres_changes", { event: "*", schema: "public", table: "pickup_tracking" }, payload => {
+          const id = payload.new?.claim_id || payload.old?.claim_id;
+          if (id) refreshDonorPickupMap(id);
+        }).subscribe();
+    }
+
+    async function approvePickup(claimId) {
+      const { error } = await db.rpc("approve_food_claim", { p_claim_id: claimId });
+      if (error) return showToast(error.message, true);
+      showToast("Pickup approved. The volunteer can now choose to share live location.");
+      await loadPickupRequests();
+    }
+
+    async function rejectPickup(claimId) {
+      if (!confirm("Reject this pickup request? The food listing will become available again.")) return;
+      const { error } = await db.rpc("reject_food_claim", { p_claim_id: claimId });
+      if (error) return showToast(error.message, true);
+      showToast("Pickup request rejected.");
+      await loadAll();
+      await loadPickupRequests();
+    }
+
+    async function completePickup(claimId) {
+      if (!confirm("Mark this pickup as completed? Live tracking will stop.")) return;
+      const { error } = await db.rpc("complete_food_pickup", { p_claim_id: claimId });
+      if (error) return showToast(error.message, true);
+      if (pickupWatchClaimId === claimId) stopLocalPickupWatch();
+      showToast("Pickup marked completed. Tracking stopped.");
+      await loadAll();
+      await loadPickupRequests();
+    }
+
+    function stopLocalPickupWatch() {
+      if (pickupWatchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(pickupWatchId);
+      pickupWatchId = null;
+      pickupWatchClaimId = null;
+    }
+
+    async function startPickupSharing(claimId) {
+      if (!requireAuth()) return;
+      if (!navigator.geolocation) return showToast("This browser does not support location sharing.", true);
+      if (pickupWatchId !== null) stopLocalPickupWatch();
+      const { data: row, error: readError } = await db.from("pickup_tracking").select("claim_id,is_sharing").eq("claim_id", claimId).maybeSingle();
+      if (readError) return showToast(readError.message, true);
+      if (row && row.is_sharing) return showToast("Live location sharing is already active for this pickup.");
+      if (!confirm("Start sharing this device's live location with the donor for this approved pickup?")) return;
+      showToast("Waiting for browser location permission…");
+      pickupWatchClaimId = claimId;
+      let lastWrite = 0;
+      pickupWatchId = navigator.geolocation.watchPosition(async position => {
+        if (pickupWatchClaimId !== claimId) return;
+        const now = Date.now();
+        if (now - lastWrite < 5000) return;
+        lastWrite = now;
+        const point = {
+          claim_id: claimId,
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          is_sharing: true,
+          updated_at: new Date().toISOString()
+        };
+        const { error } = await db.from("pickup_tracking").upsert(point, { onConflict: "claim_id" });
+        if (error) {
+          stopLocalPickupWatch();
+          showToast("Could not publish location: " + error.message, true);
+        } else {
+          showToast("Live location sharing is on.");
+        }
+      }, error => {
+        stopLocalPickupWatch();
+        showToast("Location permission or GPS error: " + error.message, true);
+      }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 });
+    }
+
+    async function stopPickupSharing(claimId) {
+      if (pickupWatchClaimId === claimId) stopLocalPickupWatch();
+      const { error } = await db.from("pickup_tracking").update({ is_sharing: false, updated_at: new Date().toISOString() }).eq("claim_id", claimId);
+      if (error) return showToast(error.message, true);
+      showToast("Live location sharing stopped.");
+      await loadPickupRequests();
+    }
+
+    async function refreshDonorPickupMap(claimId) {
+      const mapNode = byId("pickup-map-" + claimId);
+      if (!mapNode || !window.L) return;
+      const { data, error } = await db.from("pickup_tracking").select("latitude,longitude,is_sharing,updated_at").eq("claim_id", claimId).maybeSingle();
+      const status = byId("pickup-map-status-" + claimId);
+      if (error || !data || !data.is_sharing) {
+        if (status) status.textContent = data && !data.is_sharing ? "Volunteer has stopped sharing location." : "Waiting for the volunteer to opt in to location sharing.";
+        return;
+      }
+      if (status) status.textContent = "Live location updated " + new Date(data.updated_at).toLocaleTimeString();
+      let map = pickupMaps[claimId];
+      if (!map) {
+        map = L.map(mapNode).setView([data.latitude, data.longitude], 15);
+        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(map);
+        pickupMaps[claimId] = { map, marker: L.marker([data.latitude, data.longitude]).addTo(map) };
+      } else {
+        map.map.setView([data.latitude, data.longitude], map.map.getZoom());
+        map.marker.setLatLng([data.latitude, data.longitude]);
+      }
+      setTimeout(() => map.invalidateSize(), 100);
+    }
+
+
+    const shelterCoordCache = new Map();
+    const donationCoordCache = new Map();
+    let lastGeocodeAt = 0;
+
+    async function geocodeAddress(address) {
+      const query = String(address || "").trim();
+      if (!query) return null;
+      try {
+        const wait = Math.max(0, 1100 - (Date.now() - lastGeocodeAt));
+        if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+        lastGeocodeAt = Date.now();
+        const response = await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=" + encodeURIComponent(query), {
+          headers: { "Accept": "application/json" }
+        });
+        if (!response.ok) return null;
+        const results = await response.json();
+        if (!results.length) return null;
+        const lat = Number(results[0].lat), lng = Number(results[0].lon);
+        return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function distanceKm(a, b) {
+      const rad = value => value * Math.PI / 180;
+      const dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
+      const x = Math.sin(dLat / 2) ** 2 +
+        Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+      return 6371 * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+    }
+
+    function shelterMapUrl(shelter) {
+      const hasCoords = Number.isFinite(Number(shelter.latitude)) &&
+        Number.isFinite(Number(shelter.longitude)) &&
+        shelter.latitude !== null && shelter.longitude !== null;
+      const query = hasCoords
+        ? Number(shelter.latitude) + "," + Number(shelter.longitude)
+        : String(shelter.address || "").trim();
+      return query ? "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(query) : "";
+    }
+
+    function distanceScore(km) {
+      if (km === null) return 50;
+      if (km <= 2) return 100;
+      if (km <= 5) return 90;
+      if (km <= 10) return 75;
+      if (km <= 20) return 55;
+      if (km <= 40) return 35;
+      return 15;
+    }
+
+    function foodFitScore(foodType, preference) {
+      if (preference === "Both") return 100;
+      if (foodType === preference) return 100;
+      return foodType === "Both" ? 0 : 0;
+    }
+
+    function parseClock(value) {
+      if (!value) return null;
+      const match = String(value).trim().match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+      if (!match) return null;
+      let hour = Number(match[1]), minute = Number(match[2]);
+      if (minute > 59 || hour > 23) return null;
+      if (match[3]) {
+        const suffix = match[3].toUpperCase();
+        if (hour < 1 || hour > 12) return null;
+        hour = (hour % 12) + (suffix === "PM" ? 12 : 0);
+      }
+      return hour * 60 + minute;
+    }
+
+    function parseDonationWindow(value) {
+      const matches = String(value || "").match(/\d{1,2}:\d{2}\s*(?:AM|PM)?/gi) || [];
+      if (matches.length < 2) return null;
+      const start = parseClock(matches[0]), end = parseClock(matches[1]);
+      if (start === null || end === null) return null;
+      return { start, end: end < start ? end + 1440 : end };
+    }
+
+    function timeFitScore(donation, shelter) {
+      const eventWindow = parseDonationWindow(donation.pickup_time);
+      const start = parseClock(shelter.pickup_start_time);
+      const end = parseClock(shelter.pickup_end_time);
+      if (!eventWindow || start === null || end === null) return 50;
+      const shelterEnd = end < start ? end + 1440 : end;
+      const overlaps = Math.max(0, Math.min(eventWindow.end, shelterEnd) - Math.max(eventWindow.start, start));
+      if (overlaps > 0) return 100;
+      const gap = Math.min(
+        Math.abs(eventWindow.start - shelterEnd),
+        Math.abs(start - eventWindow.end)
+      );
+      return gap <= 60 ? 60 : 20;
+    }
+
+    function subscribeNGOMatchingRealtime() {
+      if (!db || ngoMatchRealtimeChannel) return;
+      ngoMatchRealtimeChannel = db.channel("shareplate-ngo-matching-live")
+        .on("postgres_changes", { event: "*", schema: "public", table: "donations" }, refreshLiveNGOMatches)
+        .on("postgres_changes", { event: "*", schema: "public", table: "shelters" }, refreshLiveNGOMatches)
+        .subscribe();
+    }
+
+    async function refreshLiveNGOMatches() {
+      const visible = Array.from(document.querySelectorAll(".ngo-rankings-panel:not(.hidden)"));
+      if (!visible.length) return;
+      const [{ data: food, error: foodError }, { data: homes, error: homeError }] = await Promise.all([
+        db.from("donations").select("*").eq("status", "Available"),
+        db.from("shelters").select("*")
+      ]);
+      if (foodError || homeError) return;
+      listings = food || [];
+      shelters = homes || [];
+      for (const panel of visible) {
+        const id = panel.id.replace("ngo-rankings-", "");
+        await rankNGOsForDonation(id);
+      }
+    }
+
+    async function rankNGOsForDonation(donationId) {
+      const panel = byId("ngo-rankings-" + donationId);
+      if (!panel) return;
+      panel.classList.remove("hidden");
+      panel.innerHTML = '<p class="text-xs text-slate-500">Analysing distance, capacity, food compatibility and pickup availability…</p>';
+      const donation = listings.find(x => String(x.id) === String(donationId));
+      if (!donation) {
+        panel.innerHTML = '<p class="text-xs text-red-600">Food listing not found. Refresh and try again.</p>';
+        return;
+      }
+      if (!shelters.length) {
+        const { data, error } = await db.from("shelters").select("*");
+        if (error) {
+          panel.innerHTML = '<p class="text-xs text-red-600">Could not load NGO profiles: ' + escapeHtml(error.message) + '</p>';
+          return;
+        }
+        shelters = data || [];
+      }
+      let eventPoint = null;
+      if (Number.isFinite(Number(donation.latitude)) && Number.isFinite(Number(donation.longitude)) && donation.latitude !== null && donation.longitude !== null) {
+        eventPoint = { lat: Number(donation.latitude), lng: Number(donation.longitude) };
+      } else {
+        eventPoint = donationCoordCache.get(donation.id) || await geocodeAddress(donation.location);
+        if (eventPoint) donationCoordCache.set(donation.id, eventPoint);
+      }
+
+      const candidates = [];
+      for (const shelter of shelters) {
+        const foodScore = foodFitScore(donation.food_type, shelter.food_preferences || "Both");
+        if (foodScore === 0) continue;
+        let point = null;
+        if (Number.isFinite(Number(shelter.latitude)) && Number.isFinite(Number(shelter.longitude)) && shelter.latitude !== null && shelter.longitude !== null) {
+          point = { lat: Number(shelter.latitude), lng: Number(shelter.longitude) };
+        } else {
+          point = shelterCoordCache.get(shelter.id) || await geocodeAddress(shelter.address);
+          if (point) shelterCoordCache.set(shelter.id, point);
+        }
+        const km = eventPoint && point ? distanceKm(eventPoint, point) : null;
+        const capacity = Math.max(0, Number(shelter.capacity) || 0);
+        const capacityScore = donation.plates_left > 0 && capacity > 0
+          ? Math.min(100, capacity / Number(donation.plates_left) * 100) : 0;
+        const timeScore = timeFitScore(donation, shelter);
+        const dScore = distanceScore(km);
+        const total = dScore * 0.35 + capacityScore * 0.25 + foodScore * 0.25 + timeScore * 0.15;
+        candidates.push({ shelter, km, dScore, capacityScore, foodScore, timeScore, total });
+      }
+      candidates.sort((a, b) => b.total - a.total || (a.km ?? Infinity) - (b.km ?? Infinity));
+      if (!candidates.length) {
+        panel.innerHTML = '<p class="text-xs text-slate-500">No registered NGO currently matches this food type. Check the NGO food preferences.</p>';
+        return;
+      }
+      panel.innerHTML = '<div class="rounded-xl bg-emerald-50 p-3"><p class="text-xs font-bold text-emerald-800"><i class="fa-solid fa-brain mr-1"></i>AI-assisted best-fit ranking</p><p class="text-[11px] text-emerald-700 mt-1">Weighted score: distance 35%, capacity 25%, food fit 25%, pickup-time fit 15%. This is an explainable matching algorithm, not a trained prediction model.</p></div>' +
+        candidates.slice(0, 5).map((item, index) =>
+          '<div class="rounded-xl border border-slate-200 p-3 space-y-1">' +
+            '<div class="flex items-start justify-between gap-2"><div><p class="text-sm font-bold text-slate-900">' + (index + 1) + '. ' + escapeHtml(item.shelter.name) + '</p><p class="text-[11px] text-slate-500">' + escapeHtml(item.shelter.address) + '</p>' + (shelterMapUrl(item.shelter) ? '<a class="inline-flex items-center gap-1 mt-1 text-[11px] font-semibold text-emerald-700 hover:underline" href="' + escapeHtml(shelterMapUrl(item.shelter)) + '" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-map-location-dot"></i> View NGO location on map</a>' : '<p class="text-[11px] text-amber-600 mt-1">Map location not available</p>') + '</div><span class="text-xs font-bold text-emerald-700">' + item.total.toFixed(0) + '/100</span></div>' +
+            '<p class="text-[11px] text-slate-600">Distance: ' + (item.km === null ? "Unavailable" : item.km.toFixed(1) + " km") + ' · Capacity fit: ' + item.capacityScore.toFixed(0) + '% · Food fit: ' + item.foodScore + '% · Time fit: ' + item.timeScore + '%</p>' +
+            '<p class="text-[11px] text-slate-500">Capacity: ' + Number(item.shelter.capacity) + ' people · ' + escapeHtml(item.shelter.vehicle || "Pickup vehicle not specified") + '</p>' +
+          '</div>'
+        ).join("");
+    }
+
     function renderSheltersDirectory() {
       const c = byId("shelters-directory");
       if (!shelters.length) {
@@ -961,6 +1339,7 @@
           '<span class="text-xs font-semibold text-emerald-700">' + escapeHtml(s.type) + '</span>' +
           '<h4 class="font-bold">' + escapeHtml(s.name) + '</h4>' +
           '<p class="text-xs text-slate-500">' + escapeHtml(s.address) + '</p>' +
+          (shelterMapUrl(s) ? '<a class="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline" href="' + escapeHtml(shelterMapUrl(s)) + '" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-map-location-dot"></i> View NGO location on map</a>' : '<p class="text-xs text-amber-600">Map location not available</p>') +
           '<p class="text-xs text-slate-600">' + escapeHtml(s.contact_name) + ' · ' + escapeHtml(s.phone) + '</p>' +
           '<p class="text-xs">Capacity: ' + Number(s.capacity) + ' · ' + escapeHtml(s.vehicle) + '</p>' +
         '</div>'
