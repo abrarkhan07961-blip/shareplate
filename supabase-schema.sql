@@ -133,3 +133,45 @@ $$;
 
 revoke all on function public.request_food_claim(uuid, text, text, text, text) from public;
 grant execute on function public.request_food_claim(uuid, text, text, text, text) to authenticated;
+
+
+-- Add map coordinates to existing donation listings.
+-- Nullable columns keep all previously created listings and manual addresses working.
+alter table public.donations
+  add column if not exists latitude double precision,
+  add column if not exists longitude double precision;
+
+-- Validate coordinates when a map pin is supplied; allow both values to remain null.
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'donations_latitude_range_check'
+      and conrelid = 'public.donations'::regclass
+  ) then
+    alter table public.donations
+      add constraint donations_latitude_range_check
+      check (latitude is null or latitude between -90 and 90);
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'donations_longitude_range_check'
+      and conrelid = 'public.donations'::regclass
+  ) then
+    alter table public.donations
+      add constraint donations_longitude_range_check
+      check (longitude is null or longitude between -180 and 180);
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'donations_coordinates_pair_check'
+      and conrelid = 'public.donations'::regclass
+  ) then
+    alter table public.donations
+      add constraint donations_coordinates_pair_check
+      check ((latitude is null and longitude is null) or
+             (latitude is not null and longitude is not null));
+  end if;
+end $$;
