@@ -468,7 +468,7 @@
           <input type="text" id="claim-time" required placeholder="e.g., Today at 11:00 PM" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 transition">
         </div>
         <div class="pt-2">
-          <button type="submit" class="w-full bg-brand-600 hover:bg-brand-700 text-white font-semibold py-3 rounded-xl shadow-md text-sm transition transform hover:-translate-y-0.5">
+          <button id="claim-submit-button" type="submit" class="w-full bg-brand-600 hover:bg-brand-700 text-white font-semibold py-3 rounded-xl shadow-md text-sm transition transform hover:-translate-y-0.5">
             Confirm & Request Pickup
           </button>
         </div>
@@ -901,46 +901,53 @@
       event.preventDefault();
       if (!requireAuth() || !db) return;
 
+      const submitButton = byId("claim-submit-button") || event.submitter;
+      if (submitButton && submitButton.disabled) return;
+
       const donationId = byId("claim-listing-id").value;
       const orgName = byId("claim-org").value.trim();
       const coordName = byId("claim-name").value.trim();
       const phone = byId("claim-phone").value.trim();
       const pickupTime = byId("claim-time").value.trim();
 
-      const row = {
-        donation_id: donationId,
-        user_id: currentUser.id,
-        shelter_name: orgName,
-        coordinator_name: coordName,
-        phone: phone,
-        pickup_time: pickupTime
-      };
-
-      const { error: claimError } = await db.from("claims").insert(row);
-      if (claimError) {
-        showToast(claimError.message, true);
+      if (!donationId || !orgName || !coordName || !phone || !pickupTime) {
+        showToast("Please complete all claim details.", true);
         return;
       }
 
-      const { error: updateError } = await db
-        .from("donations")
-        .update({ status: "Claimed" })
-        .eq("id", donationId);
-
-      if (updateError) {
-        showToast("Claim saved, but status update failed: " + updateError.message, true);
-        return;
+      if (submitButton) {
+        submitButton.disabled = true;
+        submitButton.textContent = "Submitting request…";
       }
 
-      // Pre-fill shelter details form before redirecting
-      byId("shelter-name").value = orgName;
-      byId("shelter-contact-name").value = coordName;
-      byId("shelter-phone").value = phone;
+      try {
+        const { data: claimId, error } = await db.rpc("request_food_claim", {
+          p_donation_id: donationId,
+          p_shelter_name: orgName,
+          p_coordinator_name: coordName,
+          p_phone: phone,
+          p_pickup_time: pickupTime
+        });
 
-      closeClaimModal();
-      showToast("Food claimed! Please complete your shelter details.");
-      await loadAll();
-      switchTab("shelter");
+        if (error) throw error;
+        if (!claimId) throw new Error("The server did not confirm the pickup request.");
+
+        byId("shelter-name").value = orgName;
+        byId("shelter-contact-name").value = coordName;
+        byId("shelter-phone").value = phone;
+        closeClaimModal();
+        showToast("Pickup request submitted successfully. Please complete your shelter details.");
+        await loadAll();
+        switchTab("shelter");
+      } catch (error) {
+        console.error("Food claim request failed:", error);
+        showToast(error.message || "Could not submit the pickup request. Please try again.", true);
+      } finally {
+        if (submitButton) {
+          submitButton.disabled = false;
+          submitButton.textContent = "Confirm & Request Pickup";
+        }
+      }
     }
 
     function renderSheltersDirectory() {
