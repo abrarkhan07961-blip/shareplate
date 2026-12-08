@@ -217,3 +217,80 @@ $$;
 
 revoke all on function public.get_my_pickup_requests() from public;
 grant execute on function public.get_my_pickup_requests() to authenticated;
+
+
+-- Allow a fresh request after a donor rejects the previous one. The existing
+-- unique(donation_id) constraint is retained by reusing the rejected claim row.
+create or replace function public.request_food_claim(
+  p_donation_id uuid,
+  p_shelter_name text,
+  p_coordinator_name text,
+  p_phone text,
+  p_pickup_time text
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_status text;
+  v_existing_user uuid;
+  v_existing_status text;
+  v_claim_id uuid;
+begin
+  if v_user_id is null then
+    raise exception 'Please sign in before requesting a pickup.';
+  end if;
+  if nullif(trim(p_shelter_name), '') is null
+     or nullif(trim(p_coordinator_name), '') is null
+     or nullif(trim(p_phone), '') is null
+     or nullif(trim(p_pickup_time), '') is null then
+    raise exception 'Please complete all claim details.';
+  end if;
+
+  select status into v_status
+    from public.donations where id = p_donation_id for update;
+  if not found then
+    raise exception 'This food listing no longer exists.';
+  end if;
+  if v_status <> 'Available' then
+    raise exception 'This food listing is not available for claiming.';
+  end if;
+
+  select id, user_id, status
+    into v_claim_id, v_existing_user, v_existing_status
+    from public.claims where donation_id = p_donation_id for update;
+
+  if v_claim_id is not null then
+    if v_existing_status <> 'Rejected' then
+      if v_existing_user = v_user_id then return v_claim_id; end if;
+      raise exception 'This food listing already has a pickup request.';
+    end if;
+
+    update public.claims
+       set user_id = v_user_id,
+           shelter_name = trim(p_shelter_name),
+           coordinator_name = trim(p_coordinator_name),
+           phone = trim(p_phone),
+           pickup_time = trim(p_pickup_time),
+           status = 'Requested',
+           created_at = now()
+     where id = v_claim_id;
+  else
+    insert into public.claims (
+      donation_id, user_id, shelter_name, coordinator_name, phone, pickup_time
+    ) values (
+      p_donation_id, v_user_id, trim(p_shelter_name),
+      trim(p_coordinator_name), trim(p_phone), trim(p_pickup_time)
+    ) returning id into v_claim_id;
+  end if;
+
+  update public.donations set status = 'Claimed' where id = p_donation_id;
+  return v_claim_id;
+end;
+$$;
+
+revoke all on function public.request_food_claim(uuid, text, text, text, text) from public;
+grant execute on function public.request_food_claim(uuid, text, text, text, text) to authenticated;
