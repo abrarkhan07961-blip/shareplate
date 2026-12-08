@@ -606,6 +606,16 @@
     }
 
     async function signOut() {
+      if (pickupWatchClaimId && db) {
+        await db.from("pickup_tracking")
+          .update({ is_sharing: false, updated_at: new Date().toISOString() })
+          .eq("claim_id", pickupWatchClaimId);
+      }
+      stopLocalPickupWatch();
+      if (pickupRealtimeChannel && db) {
+        await db.removeChannel(pickupRealtimeChannel);
+        pickupRealtimeChannel = null;
+      }
       if (db) await db.auth.signOut();
       currentUser = null;
       updateAuthButton();
