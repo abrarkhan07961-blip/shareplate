@@ -294,3 +294,62 @@ $$;
 
 revoke all on function public.request_food_claim(uuid, text, text, text, text) from public;
 grant execute on function public.request_food_claim(uuid, text, text, text, text) to authenticated;
+
+
+-- Explainable NGO matching profile fields. Existing shelter records remain valid:
+-- old records default to accepting both food types and have no declared time window.
+alter table public.shelters
+  add column if not exists latitude double precision,
+  add column if not exists longitude double precision,
+  add column if not exists food_preferences text not null default 'Both',
+  add column if not exists pickup_start_time time,
+  add column if not exists pickup_end_time time;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'shelters_food_preferences_check'
+       and conrelid = 'public.shelters'::regclass
+  ) then
+    alter table public.shelters
+      add constraint shelters_food_preferences_check
+      check (food_preferences in ('Veg', 'Non-Veg', 'Both'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'shelters_latitude_range_check'
+       and conrelid = 'public.shelters'::regclass
+  ) then
+    alter table public.shelters
+      add constraint shelters_latitude_range_check
+      check (latitude is null or latitude between -90 and 90);
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'shelters_longitude_range_check'
+       and conrelid = 'public.shelters'::regclass
+  ) then
+    alter table public.shelters
+      add constraint shelters_longitude_range_check
+      check (longitude is null or longitude between -180 and 180);
+  end if;
+end;
+$$;
+
+create index if not exists shelters_match_profile_idx
+  on public.shelters (food_preferences, capacity);
+
+-- Keep the recommendation panel current as food listings or NGO profiles change.
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    if not exists (select 1 from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename='donations') then
+      alter publication supabase_realtime add table public.donations;
+    end if;
+    if not exists (select 1 from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename='shelters') then
+      alter publication supabase_realtime add table public.shelters;
+    end if;
+  end if;
+end;
+$$;
