@@ -175,3 +175,24 @@ begin
              (latitude is not null and longitude is not null));
   end if;
 end $$;
+
+
+-- Restrict stored map pins to SharePlate's initial Mysuru service-area rectangle.
+-- Keep address-only legacy rows (both coordinates NULL) valid.
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'donations_mysuru_service_area_check'
+      and conrelid = 'public.donations'::regclass
+  ) then
+    alter table public.donations
+      add constraint donations_mysuru_service_area_check
+      check (
+        (latitude is null and longitude is null)
+        or
+        (latitude between 12.19 and 12.40
+         and longitude between 76.54 and 76.75)
+      );
+  end if;
+end $$;
