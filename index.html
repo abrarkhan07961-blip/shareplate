@@ -748,7 +748,7 @@
               '<p>Pickup: ' + escapeHtml(item.pickup_time) + '</p>' +
               '<p>Contact: ' + escapeHtml(item.contact_name) + ' · ' + escapeHtml(item.contact_phone) + '</p>' +
             '</div>' +
-            '<button type="button" onclick="rankNGOsForDonation(\\'' + item.id + '\\')" class="w-full border border-emerald-600 text-emerald-700 rounded-xl py-2.5 text-sm font-semibold hover:bg-emerald-50"><i class="fa-solid fa-wand-magic-sparkles mr-2"></i>AI rank best-fit NGOs</button>' +
+            '<button type="button" onclick="rankNGOsForDonation(\'' + item.id + '\')" class="w-full border border-emerald-600 text-emerald-700 rounded-xl py-2.5 text-sm font-semibold hover:bg-emerald-50"><i class="fa-solid fa-wand-magic-sparkles mr-2"></i>AI rank best-fit NGOs</button>' +
             '<div id="ngo-rankings-' + item.id + '" class="ngo-rankings-panel hidden mt-3 space-y-2"></div>' +
             '<button ' + (item.status !== "Available" ? "disabled" : "") + ' onclick="openClaimModal(\'' + item.id + '\')" class="w-full bg-slate-900 disabled:bg-slate-400 text-white rounded-xl py-3 text-sm font-semibold">Claim food</button>' +
           '</div>' +
