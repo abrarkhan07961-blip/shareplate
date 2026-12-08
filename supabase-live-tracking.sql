@@ -179,3 +179,41 @@ begin
   end if;
 end;
 $$;
+
+
+-- Return only pickups in which the signed-in user is the requester or donor.
+-- SECURITY DEFINER avoids exposing claimed donation rows through the public
+-- donations SELECT policy; authorization is still restricted by auth.uid().
+create or replace function public.get_my_pickup_requests()
+returns table (
+  claim_id uuid,
+  donation_id uuid,
+  requester_id uuid,
+  donor_id uuid,
+  shelter_name text,
+  coordinator_name text,
+  phone text,
+  pickup_time text,
+  claim_status text,
+  host_name text,
+  donation_location text,
+  donation_latitude double precision,
+  donation_longitude double precision
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select c.id, c.donation_id, c.user_id, d.user_id,
+         c.shelter_name, c.coordinator_name, c.phone, c.pickup_time,
+         c.status, d.host_name, d.location, d.latitude, d.longitude
+    from public.claims c
+    join public.donations d on d.id = c.donation_id
+   where auth.uid() is not null
+     and (c.user_id = auth.uid() or d.user_id = auth.uid())
+   order by c.created_at desc;
+$$;
+
+revoke all on function public.get_my_pickup_requests() from public;
+grant execute on function public.get_my_pickup_requests() to authenticated;
