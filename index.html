@@ -685,7 +685,7 @@
               '<p>Pickup: ' + escapeHtml(item.pickup_time) + '</p>' +
               '<p>Contact: ' + escapeHtml(item.contact_name) + ' · ' + escapeHtml(item.contact_phone) + '</p>' +
             '</div>' +
-            '<button ' + (item.status !== "Available" ? "disabled" : "") + ' onclick="openClaimModal(\'' + item.id + '\',\'' + escapeHtml(item.host_name).replace(/'/g, "&#39;") + '\')" class="w-full bg-slate-900 disabled:bg-slate-400 text-white rounded-xl py-3 text-sm font-semibold">Claim food</button>' +
+            '<button ' + (item.status !== "Available" ? "disabled" : "") + ' onclick="openClaimModal(\\'' + item.id + '\\')" class="w-full bg-slate-900 disabled:bg-slate-400 text-white rounded-xl py-3 text-sm font-semibold">Claim food</button>' +
           '</div>' +
         '</article>'
       ).join("");
@@ -756,10 +756,15 @@
       switchTab("impact");
     }
 
-    function openClaimModal(id, name) {
+    function openClaimModal(id) {
       if (!requireAuth()) return;
+      const listing = listings.find(item => String(item.id) === String(id));
+      if (!listing) {
+        showToast("This listing could not be found. Please refresh and try again.", true);
+        return;
+      }
       byId("claim-listing-id").value = id;
-      byId("modal-event-name").innerText = "Event: " + name;
+      byId("modal-event-name").innerText = "Event: " + listing.host_name;
       const m = byId("claim-modal");
       m.classList.remove("hidden");
       m.classList.add("flex");
