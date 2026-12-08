@@ -61,3 +61,75 @@ grant select on public.shelters to anon, authenticated;
 grant insert, update on public.shelters to authenticated;
 
 grant select, insert on public.claims to authenticated;
+
+
+-- Safely create a claim, or recover a previous successful insert by the same user.
+create or replace function public.request_food_claim(
+  p_donation_id uuid,
+  p_shelter_name text,
+  p_coordinator_name text,
+  p_phone text,
+  p_pickup_time text
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_status text;
+  v_existing_user uuid;
+  v_claim_id uuid;
+begin
+  if v_user_id is null then
+    raise exception 'Please sign in before requesting a pickup.';
+  end if;
+
+  if nullif(trim(p_shelter_name), '') is null
+     or nullif(trim(p_coordinator_name), '') is null
+     or nullif(trim(p_phone), '') is null
+     or nullif(trim(p_pickup_time), '') is null then
+    raise exception 'Please complete all claim details.';
+  end if;
+
+  select status into v_status
+  from public.donations
+  where id = p_donation_id
+  for update;
+
+  if not found then
+    raise exception 'This food listing no longer exists.';
+  end if;
+
+  select id, user_id into v_claim_id, v_existing_user
+  from public.claims
+  where donation_id = p_donation_id;
+
+  if v_claim_id is not null then
+    if v_existing_user <> v_user_id then
+      raise exception 'This food listing already has a pickup request.';
+    end if;
+    update public.donations set status = 'Claimed' where id = p_donation_id;
+    return v_claim_id;
+  end if;
+
+  if v_status <> 'Available' then
+    raise exception 'This food listing is not available for claiming.';
+  end if;
+
+  insert into public.claims (
+    donation_id, user_id, shelter_name, coordinator_name, phone, pickup_time
+  ) values (
+    p_donation_id, v_user_id, trim(p_shelter_name),
+    trim(p_coordinator_name), trim(p_phone), trim(pickup_time)
+  )
+  returning id into v_claim_id;
+
+  update public.donations set status = 'Claimed' where id = p_donation_id;
+  return v_claim_id;
+end;
+$$;
+
+revoke all on function public.request_food_claim(uuid, text, text, text, text) from public;
+grant execute on function public.request_food_claim(uuid, text, text, text, text) to authenticated;
