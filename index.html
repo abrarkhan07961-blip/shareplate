@@ -949,13 +949,23 @@
         pickup_start_time: byId("shelter-pickup-start").value || null,
         pickup_end_time: byId("shelter-pickup-end").value || null
       };
-      const { error } = await db.from("shelters").insert(row);
+      // Each account may own one shelter profile. Upsert updates that profile
+      // when it already exists and inserts it only for first-time registration.
+      const { error } = await db.from("shelters").upsert(row, { onConflict: "user_id" });
       if (error) {
         showToast(error.message, true);
         return;
       }
       byId("shelter-form").reset();
-      showToast("Shelter registered.");
+      shelterPointConfirmed = false;
+      pendingShelterPoint = null;
+      if (shelterMapMarker && shelterMap) {
+        shelterMap.removeLayer(shelterMapMarker);
+        shelterMapMarker = null;
+      }
+      byId("shelter-location-confirmed").classList.add("hidden");
+      byId("shelter-map-status").textContent = "No NGO location selected yet.";
+      showToast("NGO profile saved successfully.");
       await loadAll();
       switchTab("impact");
     }
