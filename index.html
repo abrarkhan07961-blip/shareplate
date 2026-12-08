@@ -632,6 +632,10 @@
         await db.removeChannel(pickupRealtimeChannel);
         pickupRealtimeChannel = null;
       }
+      if (ngoMatchRealtimeChannel && db) {
+        await db.removeChannel(ngoMatchRealtimeChannel);
+        ngoMatchRealtimeChannel = null;
+      }
       if (db) await db.auth.signOut();
       currentUser = null;
       updateAuthButton();
@@ -1146,11 +1150,15 @@
 
     const shelterCoordCache = new Map();
     const donationCoordCache = new Map();
+    let lastGeocodeAt = 0;
 
     async function geocodeAddress(address) {
       const query = String(address || "").trim();
       if (!query) return null;
       try {
+        const wait = Math.max(0, 1100 - (Date.now() - lastGeocodeAt));
+        if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+        lastGeocodeAt = Date.now();
         const response = await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=" + encodeURIComponent(query), {
           headers: { "Accept": "application/json" }
         });
