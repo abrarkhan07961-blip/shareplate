@@ -559,7 +559,7 @@
     const supabaseReady = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase);
     const db = supabaseReady ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
     let currentUser = null, listings = [], shelters = [];
-    let pickupWatchId = null, pickupWatchClaimId = null, pickupRealtimeChannel = null, pickupMaps = {};
+    let pickupWatchId = null, pickupWatchClaimId = null, pickupRealtimeChannel = null, pickupMaps = {}, pickupLocationMaps = {};
     let ngoMatchRealtimeChannel = null;
     const byId = id => document.getElementById(id);
     const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1075,9 +1075,13 @@
         } else if (donor && status === "Approved") {
           actions = '<div class="flex flex-wrap gap-2 mt-4"><button onclick="completePickup(\'' + r.claim_id + '\')" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold">Mark pickup complete</button></div><div id="pickup-map-' + r.claim_id + '" class="mt-4 rounded-xl border border-slate-200" style="height:260px"></div><p id="pickup-map-status-' + r.claim_id + '" class="text-xs text-slate-500 mt-2">Waiting for the volunteer to opt in to location sharing.</p>';
         }
-        return '<article class="rounded-2xl border border-slate-200 p-5"><div class="flex flex-wrap justify-between gap-2"><div><h3 class="font-bold text-slate-900">' + escapeHtml(r.host_name || "Food pickup") + '</h3><p class="text-sm text-slate-600 mt-1">' + (donor ? "Requested by " + escapeHtml(r.shelter_name) : "Your request for " + escapeHtml(r.shelter_name)) + '</p><p class="text-xs text-slate-500 mt-1">' + escapeHtml(r.donation_location || "Location not provided") + ' · Pickup: ' + escapeHtml(r.pickup_time) + '</p></div><span class="h-fit px-3 py-1 rounded-full text-xs font-bold ' + badge + '">' + escapeHtml(status) + '</span></div>' + actions + '</article>';
+        const pickupLocation = '<div class="mt-4"><p class="text-sm font-semibold text-slate-800"><i class="fa-solid fa-location-dot text-emerald-600 mr-1"></i>Donor-listed pickup location</p><div id="pickup-location-map-' + r.claim_id + '" class="mt-2 rounded-xl border border-slate-200" style="height:220px"></div><p id="pickup-location-status-' + r.claim_id + '" class="text-xs text-slate-500 mt-2">Loading the donor-listed pickup location…</p><a class="inline-flex mt-2 text-xs font-semibold text-emerald-700 hover:underline" href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(r.donation_location || "") + '" target="_blank" rel="noopener noreferrer">Open pickup address in Google Maps</a></div>';
+        return '<article class="rounded-2xl border border-slate-200 p-5"><div class="flex flex-wrap justify-between gap-2"><div><h3 class="font-bold text-slate-900">' + escapeHtml(r.host_name || "Food pickup") + '</h3><p class="text-sm text-slate-600 mt-1">' + (donor ? "Requested by " + escapeHtml(r.shelter_name) : "Your request for " + escapeHtml(r.shelter_name)) + '</p><p class="text-xs text-slate-500 mt-1">' + escapeHtml(r.donation_location || "Location not provided") + ' · Pickup: ' + escapeHtml(r.pickup_time) + '</p></div><span class="h-fit px-3 py-1 rounded-full text-xs font-bold ' + badge + '">' + escapeHtml(status) + '</span></div>' + pickupLocation + actions + '</article>';
       }).join("");
       for (const r of rows) {
+        // The donor-entered pickup address/coordinates are shared with pickup
+        // participants independently of device GPS consent or live tracking.
+        renderDonorListedPickupLocation(r);
         if (r.donor_id === currentUser.id && r.claim_status === "Approved") await refreshDonorPickupMap(r.claim_id);
       }
       if (pickupRealtimeChannel) await db.removeChannel(pickupRealtimeChannel);
@@ -1162,6 +1166,46 @@
       if (error) return showToast(error.message, true);
       showToast("Live location sharing stopped.");
       await loadPickupRequests();
+    }
+
+    async function renderDonorListedPickupLocation(request) {
+      const claimId = request.claim_id;
+      const mapNode = byId("pickup-location-map-" + claimId);
+      const status = byId("pickup-location-status-" + claimId);
+      if (!mapNode || !window.L) {
+        if (status) status.textContent = "Map unavailable. The donor-listed pickup address is shown above.";
+        return;
+      }
+      let point = null;
+      const lat = Number(request.donation_latitude);
+      const lng = Number(request.donation_longitude);
+      if (request.donation_latitude !== null && request.donation_latitude !== undefined &&
+          request.donation_longitude !== null && request.donation_longitude !== undefined &&
+          Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        point = { lat, lng };
+      } else {
+        point = donationCoordCache.get("pickup:" + claimId) || await geocodeAddress(request.donation_location);
+        if (point) donationCoordCache.set("pickup:" + claimId, point);
+      }
+      if (!point) {
+        if (status) status.textContent = "Exact map pin unavailable. Use the donor-listed address link above.";
+        return;
+      }
+      let entry = pickupLocationMaps[claimId];
+      if (!entry) {
+        const map = L.map(mapNode).setView([point.lat, point.lng], 15);
+        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+          maxZoom: 19, attribution: "&copy; OpenStreetMap contributors"
+        }).addTo(map);
+        const marker = L.marker([point.lat, point.lng]).addTo(map);
+        marker.bindPopup("<strong>Donor-listed pickup location</strong>");
+        entry = pickupLocationMaps[claimId] = { map, marker };
+      } else {
+        entry.map.setView([point.lat, point.lng], 15);
+        entry.marker.setLatLng([point.lat, point.lng]);
+      }
+      if (status) status.textContent = "Donor-listed pickup location. This map uses the address/coordinates saved with the food listing; no device GPS permission is needed.";
+      setTimeout(() => entry.map.invalidateSize(), 100);
     }
 
     async function refreshDonorPickupMap(claimId) {
