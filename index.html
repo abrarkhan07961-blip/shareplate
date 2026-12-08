@@ -87,6 +87,7 @@
         <button onclick="switchTab('shelter')" id="nav-shelter" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition transform hover:scale-105">
           <i class="fa-solid fa-house-chimney-user mr-2"></i>Shelter / NGO Register
         </button>
+        <button onclick="switchTab('pickups')" id="nav-pickups" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition transform hover:scale-105"><i class="fa-solid fa-route mr-2"></i>Pickups</button>
         <button onclick="switchTab('impact')" id="nav-impact" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition transform hover:scale-105">
           <i class="fa-solid fa-chart-line mr-2"></i>Live Impact
         </button>
@@ -416,6 +417,17 @@
       </div>
     </section>
 
+    <section id="view-pickups" class="hidden space-y-6 animate-fade-in">
+      <div class="bg-white rounded-3xl p-6 md:p-8 shadow-sm border border-slate-200">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-2">
+          <div><h2 class="text-2xl font-extrabold text-slate-900">Pickup requests & live tracking</h2>
+          <p class="text-sm text-slate-500 mt-1">Donors approve requests. Volunteers share location only after approval and explicit browser permission.</p></div>
+          <button onclick="loadPickupRequests()" class="px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold hover:bg-slate-50"><i class="fa-solid fa-rotate mr-2"></i>Refresh</button>
+        </div>
+        <div id="pickup-requests-list" class="space-y-4 mt-6"><p class="text-sm text-slate-500">Sign in to view your pickup requests.</p></div>
+      </div>
+    </section>
+
   </main>
 
   <div id="auth-modal" class="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-sm hidden items-center justify-center p-4">
@@ -509,6 +521,7 @@
     const supabaseReady = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase);
     const db = supabaseReady ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
     let currentUser = null, listings = [], shelters = [];
+    let pickupWatchId = null, pickupWatchClaimId = null, pickupRealtimeChannel = null, pickupMaps = {};
     const byId = id => document.getElementById(id);
     const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -607,8 +620,8 @@
     }
 
     function switchTab(tabId) {
-      if (["donate", "shelter"].includes(tabId) && !requireAuth()) return;
-      ["explore", "donate", "shelter", "impact"].forEach(t => {
+      if (["donate", "shelter", "pickups"].includes(tabId) && !requireAuth()) return;
+      ["explore", "donate", "shelter", "impact", "pickups"].forEach(t => {
         const el = byId("view-" + t), nav = byId("nav-" + t);
         el.classList.toggle("hidden", t !== tabId);
         if (nav) {
@@ -623,6 +636,7 @@
         renderSheltersDirectory();
         loadImpact();
       }
+      if (tabId === "pickups") loadPickupRequests();
     }
 
     function toggleMobileMenu() {
@@ -948,6 +962,148 @@
           submitButton.textContent = "Confirm & Request Pickup";
         }
       }
+    }
+
+
+    async function loadPickupRequests() {
+      const target = byId("pickup-requests-list");
+      if (!target) return;
+      if (!currentUser || !db) {
+        target.innerHTML = '<p class="text-sm text-slate-500">Sign in to view pickup requests.</p>';
+        return;
+      }
+      target.innerHTML = '<p class="text-sm text-slate-500">Loading pickup requests…</p>';
+      const { data, error } = await db.rpc("get_my_pickup_requests");
+      if (error) {
+        target.innerHTML = '<p class="text-sm text-red-600">Could not load pickup requests: ' + escapeHtml(error.message) + '</p>';
+        return;
+      }
+      const rows = data || [];
+      if (!rows.length) {
+        target.innerHTML = '<div class="rounded-2xl bg-slate-50 p-6 text-center text-sm text-slate-500">No pickup requests yet. Requests for your food listings will appear here.</div>';
+        return;
+      }
+      target.innerHTML = rows.map(r => {
+        const donor = r.donor_id === currentUser.id;
+        const status = String(r.claim_status || "");
+        const badge = status === "Approved" ? "bg-emerald-100 text-emerald-700" : status === "Requested" ? "bg-amber-100 text-amber-700" : "bg-slate-100 text-slate-600";
+        let actions = "";
+        if (donor && status === "Requested") {
+          actions = '<div class="flex flex-wrap gap-2 mt-4"><button onclick="approvePickup(\'' + r.claim_id + '\')" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold">Approve pickup</button><button onclick="rejectPickup(\'' + r.claim_id + '\')" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold">Reject</button></div>';
+        } else if (!donor && status === "Approved") {
+          actions = '<div class="flex flex-wrap gap-2 mt-4"><button onclick="startPickupSharing(\'' + r.claim_id + '\')" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold">Start live location sharing</button><button onclick="stopPickupSharing(\'' + r.claim_id + '\')" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold">Stop sharing</button><button onclick="completePickup(\'' + r.claim_id + '\')" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold">Mark pickup complete</button></div><p class="text-xs text-slate-500 mt-2">GPS starts only when you press Start and grant browser permission.</p>';
+        } else if (donor && status === "Approved") {
+          actions = '<div class="flex flex-wrap gap-2 mt-4"><button onclick="completePickup(\'' + r.claim_id + '\')" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold">Mark pickup complete</button></div><div id="pickup-map-' + r.claim_id + '" class="mt-4 rounded-xl border border-slate-200" style="height:260px"></div><p id="pickup-map-status-' + r.claim_id + '" class="text-xs text-slate-500 mt-2">Waiting for the volunteer to opt in to location sharing.</p>';
+        }
+        return '<article class="rounded-2xl border border-slate-200 p-5"><div class="flex flex-wrap justify-between gap-2"><div><h3 class="font-bold text-slate-900">' + escapeHtml(r.host_name || "Food pickup") + '</h3><p class="text-sm text-slate-600 mt-1">' + (donor ? "Requested by " + escapeHtml(r.shelter_name) : "Your request for " + escapeHtml(r.shelter_name)) + '</p><p class="text-xs text-slate-500 mt-1">' + escapeHtml(r.donation_location || "Location not provided") + ' · Pickup: ' + escapeHtml(r.pickup_time) + '</p></div><span class="h-fit px-3 py-1 rounded-full text-xs font-bold ' + badge + '">' + escapeHtml(status) + '</span></div>' + actions + '</article>';
+      }).join("");
+      for (const r of rows) {
+        if (r.donor_id === currentUser.id && r.claim_status === "Approved") await refreshDonorPickupMap(r.claim_id);
+      }
+      if (pickupRealtimeChannel) await db.removeChannel(pickupRealtimeChannel);
+      pickupRealtimeChannel = db.channel("pickup-tracking-" + currentUser.id)
+        .on("postgres_changes", { event: "*", schema: "public", table: "pickup_tracking" }, payload => {
+          const id = payload.new?.claim_id || payload.old?.claim_id;
+          if (id) refreshDonorPickupMap(id);
+        }).subscribe();
+    }
+
+    async function approvePickup(claimId) {
+      const { error } = await db.rpc("approve_food_claim", { p_claim_id: claimId });
+      if (error) return showToast(error.message, true);
+      showToast("Pickup approved. The volunteer can now choose to share live location.");
+      await loadPickupRequests();
+    }
+
+    async function rejectPickup(claimId) {
+      if (!confirm("Reject this pickup request? The food listing will become available again.")) return;
+      const { error } = await db.rpc("reject_food_claim", { p_claim_id: claimId });
+      if (error) return showToast(error.message, true);
+      showToast("Pickup request rejected.");
+      await loadAll();
+      await loadPickupRequests();
+    }
+
+    async function completePickup(claimId) {
+      if (!confirm("Mark this pickup as completed? Live tracking will stop.")) return;
+      const { error } = await db.rpc("complete_food_pickup", { p_claim_id: claimId });
+      if (error) return showToast(error.message, true);
+      if (pickupWatchClaimId === claimId) stopLocalPickupWatch();
+      showToast("Pickup marked completed. Tracking stopped.");
+      await loadAll();
+      await loadPickupRequests();
+    }
+
+    function stopLocalPickupWatch() {
+      if (pickupWatchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(pickupWatchId);
+      pickupWatchId = null;
+      pickupWatchClaimId = null;
+    }
+
+    async function startPickupSharing(claimId) {
+      if (!requireAuth()) return;
+      if (!navigator.geolocation) return showToast("This browser does not support location sharing.", true);
+      if (pickupWatchId !== null) stopLocalPickupWatch();
+      const { data: row, error: readError } = await db.from("pickup_tracking").select("claim_id,is_sharing").eq("claim_id", claimId).maybeSingle();
+      if (readError) return showToast(readError.message, true);
+      if (row && row.is_sharing) return showToast("Live location sharing is already active for this pickup.");
+      if (!confirm("Start sharing this device's live location with the donor for this approved pickup?")) return;
+      showToast("Waiting for browser location permission…");
+      pickupWatchClaimId = claimId;
+      let lastWrite = 0;
+      pickupWatchId = navigator.geolocation.watchPosition(async position => {
+        if (pickupWatchClaimId !== claimId) return;
+        const now = Date.now();
+        if (now - lastWrite < 5000) return;
+        lastWrite = now;
+        const point = {
+          claim_id: claimId,
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          is_sharing: true,
+          updated_at: new Date().toISOString()
+        };
+        const { error } = await db.from("pickup_tracking").upsert(point, { onConflict: "claim_id" });
+        if (error) {
+          stopLocalPickupWatch();
+          showToast("Could not publish location: " + error.message, true);
+        } else {
+          showToast("Live location sharing is on.");
+        }
+      }, error => {
+        stopLocalPickupWatch();
+        showToast("Location permission or GPS error: " + error.message, true);
+      }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 });
+    }
+
+    async function stopPickupSharing(claimId) {
+      if (pickupWatchClaimId === claimId) stopLocalPickupWatch();
+      const { error } = await db.from("pickup_tracking").update({ is_sharing: false, updated_at: new Date().toISOString() }).eq("claim_id", claimId);
+      if (error) return showToast(error.message, true);
+      showToast("Live location sharing stopped.");
+      await loadPickupRequests();
+    }
+
+    async function refreshDonorPickupMap(claimId) {
+      const mapNode = byId("pickup-map-" + claimId);
+      if (!mapNode || !window.L) return;
+      const { data, error } = await db.from("pickup_tracking").select("latitude,longitude,is_sharing,updated_at").eq("claim_id", claimId).maybeSingle();
+      const status = byId("pickup-map-status-" + claimId);
+      if (error || !data || !data.is_sharing) {
+        if (status) status.textContent = data && !data.is_sharing ? "Volunteer has stopped sharing location." : "Waiting for the volunteer to opt in to location sharing.";
+        return;
+      }
+      if (status) status.textContent = "Live location updated " + new Date(data.updated_at).toLocaleTimeString();
+      let map = pickupMaps[claimId];
+      if (!map) {
+        map = L.map(mapNode).setView([data.latitude, data.longitude], 15);
+        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(map);
+        pickupMaps[claimId] = { map, marker: L.marker([data.latitude, data.longitude]).addTo(map) };
+      } else {
+        map.map.setView([data.latitude, data.longitude], map.map.getZoom());
+        map.marker.setLatLng([data.latitude, data.longitude]);
+      }
+      setTimeout(() => map.invalidateSize(), 100);
     }
 
     function renderSheltersDirectory() {
