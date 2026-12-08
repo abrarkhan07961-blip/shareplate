@@ -1180,6 +1180,16 @@
       return 6371 * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
     }
 
+    function shelterMapUrl(shelter) {
+      const hasCoords = Number.isFinite(Number(shelter.latitude)) &&
+        Number.isFinite(Number(shelter.longitude)) &&
+        shelter.latitude !== null && shelter.longitude !== null;
+      const query = hasCoords
+        ? Number(shelter.latitude) + "," + Number(shelter.longitude)
+        : String(shelter.address || "").trim();
+      return query ? "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(query) : "";
+    }
+
     function distanceScore(km) {
       if (km === null) return 50;
       if (km <= 2) return 100;
@@ -1311,7 +1321,7 @@
       panel.innerHTML = '<div class="rounded-xl bg-emerald-50 p-3"><p class="text-xs font-bold text-emerald-800"><i class="fa-solid fa-brain mr-1"></i>AI-assisted best-fit ranking</p><p class="text-[11px] text-emerald-700 mt-1">Weighted score: distance 35%, capacity 25%, food fit 25%, pickup-time fit 15%. This is an explainable matching algorithm, not a trained prediction model.</p></div>' +
         candidates.slice(0, 5).map((item, index) =>
           '<div class="rounded-xl border border-slate-200 p-3 space-y-1">' +
-            '<div class="flex items-start justify-between gap-2"><div><p class="text-sm font-bold text-slate-900">' + (index + 1) + '. ' + escapeHtml(item.shelter.name) + '</p><p class="text-[11px] text-slate-500">' + escapeHtml(item.shelter.address) + '</p></div><span class="text-xs font-bold text-emerald-700">' + item.total.toFixed(0) + '/100</span></div>' +
+            '<div class="flex items-start justify-between gap-2"><div><p class="text-sm font-bold text-slate-900">' + (index + 1) + '. ' + escapeHtml(item.shelter.name) + '</p><p class="text-[11px] text-slate-500">' + escapeHtml(item.shelter.address) + '</p>' + (shelterMapUrl(item.shelter) ? '<a class="inline-flex items-center gap-1 mt-1 text-[11px] font-semibold text-emerald-700 hover:underline" href="' + escapeHtml(shelterMapUrl(item.shelter)) + '" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-map-location-dot"></i> View NGO location on map</a>' : '<p class="text-[11px] text-amber-600 mt-1">Map location not available</p>') + '</div><span class="text-xs font-bold text-emerald-700">' + item.total.toFixed(0) + '/100</span></div>' +
             '<p class="text-[11px] text-slate-600">Distance: ' + (item.km === null ? "Unavailable" : item.km.toFixed(1) + " km") + ' · Capacity fit: ' + item.capacityScore.toFixed(0) + '% · Food fit: ' + item.foodScore + '% · Time fit: ' + item.timeScore + '%</p>' +
             '<p class="text-[11px] text-slate-500">Capacity: ' + Number(item.shelter.capacity) + ' people · ' + escapeHtml(item.shelter.vehicle || "Pickup vehicle not specified") + '</p>' +
           '</div>'
@@ -1329,6 +1339,7 @@
           '<span class="text-xs font-semibold text-emerald-700">' + escapeHtml(s.type) + '</span>' +
           '<h4 class="font-bold">' + escapeHtml(s.name) + '</h4>' +
           '<p class="text-xs text-slate-500">' + escapeHtml(s.address) + '</p>' +
+          (shelterMapUrl(s) ? '<a class="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline" href="' + escapeHtml(shelterMapUrl(s)) + '" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-map-location-dot"></i> View NGO location on map</a>' : '<p class="text-xs text-amber-600">Map location not available</p>') +
           '<p class="text-xs text-slate-600">' + escapeHtml(s.contact_name) + ' · ' + escapeHtml(s.phone) + '</p>' +
           '<p class="text-xs">Capacity: ' + Number(s.capacity) + ' · ' + escapeHtml(s.vehicle) + '</p>' +
         '</div>'
